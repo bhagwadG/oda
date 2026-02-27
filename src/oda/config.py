@@ -37,6 +37,31 @@ class CadenceConfig(BaseModel):
     run_time_local: str = "09:02"
 
 
+class PdfAttachmentConfig(BaseModel):
+    enabled: bool = True
+    include_sections: list[str] = Field(default_factory=lambda: [
+        "exec_brief",
+        "evidence",
+        "economics",
+        "competitors",
+        "mvp_prd",
+        "validation_plan",
+        "killed",
+    ])
+    filename_template: str = "ODA_{type}_{date}_{slug}.pdf"
+
+
+class SesConfig(BaseModel):
+    enabled: bool = True
+    mode: str = "api"  # Feature 07 only implements "api" via SendRawEmail
+    configuration_set: str = ""
+
+
+class AwsConfig(BaseModel):
+    region: str = "us-east-1"
+    ses: SesConfig = Field(default_factory=SesConfig)
+
+
 class EmailConfig(BaseModel):
     enabled: bool = True
     to: list[str] = Field(default_factory=list)
@@ -45,6 +70,7 @@ class EmailConfig(BaseModel):
     include_exec_brief_inline: bool = True
     attach_artifacts: bool = False
     include_s3_links: bool = True
+    pdf_attachment: PdfAttachmentConfig = Field(default_factory=PdfAttachmentConfig)
 
     model_config = {"populate_by_name": True}
 
@@ -189,6 +215,7 @@ class OdaConfig(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     run: RunConfig = Field(default_factory=RunConfig)
     cadence: CadenceConfig = Field(default_factory=CadenceConfig)
+    aws: AwsConfig = Field(default_factory=AwsConfig)
     email: EmailConfig = Field(default_factory=EmailConfig)
     quality_gates: QualityGatesConfig = Field(default_factory=QualityGatesConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)

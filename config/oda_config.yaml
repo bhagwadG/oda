@@ -41,6 +41,7 @@ email:
       - "competitors"
       - "mvp_prd"
       - "validation_plan"
+      - "killed"
     filename_template: "ODA_{type}_{date}_{slug}.pdf"
 
   # Do not attach raw markdown artifacts when PDF is enabled (keep emails small).

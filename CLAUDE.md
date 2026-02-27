@@ -70,21 +70,35 @@ Key additions:
 - `config/mcp_allowlist.yaml` — full rewrite: added `requires_credentials`, `connector_mode`, `api_domains`; hackernews/producthunt `allowed_domains: []`
 - `tests/test_mcp_registry.py` + `tests/test_s5_mcp_integration.py` — 13 new tests
 
+### Feature 07 — PDF Generation + SES Email Delivery (DONE)
+On SHIP runs, `output.py` now generates a PDF of all markdown artifacts and sends it as an email attachment via AWS SES `SendRawEmail`. Soft failures (PDF crash, SES error) are logged in `meta.json` without aborting the run.
+
+Key additions:
+- `src/oda/pdf.py` — `build_run_pdf()`: reads `.md` files from `out_dir`, renders via fpdf2; `_strip_md()` strips markdown syntax; `_latin1_safe()` normalises Unicode to latin-1; `PdfBuildResult(pdf_path, pages, bytes_written)` returned
+- `src/oda/emailer.py` — `send_run_email_with_pdf()`: builds multipart MIME, attaches PDF as base64 `application/pdf`, sends via `boto3.client("ses").send_raw_email()`; all exceptions caught internally; returns `EmailSendResult(sent, recipients, error)`
+- `src/oda/config.py` — added `PdfAttachmentConfig` (enabled, include_sections, filename_template), `SesConfig` (enabled, mode, region), `AwsConfig` (ses); extended `EmailConfig.pdf_attachment`; added `OdaConfig.aws: AwsConfig`
+- `src/oda/output.py` — SHIP-only PDF→email→meta flow: `build_run_pdf` called if `pdf_attachment.enabled`; `send_run_email_with_pdf` called if `email.enabled + ses.enabled + ses.mode=="api" + recipients`; `pdf_and_email` stats written to `meta.json`; soft failures append to `meta.errors`
+- `config/oda_config.yaml` — added `killed` to `email.pdf_attachment.include_sections`
+- `pyproject.toml` — added `fpdf2>=2.7` to dependencies; `[aws]` optional extra with `boto3>=1.26`
+- `requirements.txt` — added `fpdf2>=2.7`; boto3 commented as optional
+- `tests/test_pdf.py` — 12 tests: `build_run_pdf` file created / magic bytes / nonzero size / page count / filename expansion / missing section skipped / subset sections / no-fpdf2 ImportError; `_strip_md` unit tests
+- `tests/test_emailer.py` — 10 tests: success path (sent=True, MIME structure, base64 PDF part, SES region, Source/Destinations); failure paths (ClientError, generic Exception, ImportError — all `sent=False`, never raise); uses `sys.modules` injection for optional boto3
+- `tests/test_output_pdf_email.py` — 14 tests: SHIP run PDF+email flags; soft failure isolation; halted/HOLD/KILL skips; config gating (pdf disabled, email disabled, no recipients, SES disabled, SES mode != api)
+
 **What exists (cumulative):**
 - `pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`
-- `src/oda/` — `cli.py` (+ mcp group), `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`, `llm.py`
+- `src/oda/` — `cli.py` (+ mcp group), `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`, `llm.py`, `pdf.py`, `emailer.py`
 - `src/oda/mcp/` — `__init__.py`, `types.py`, `allowlist.py`, `registry.py`, `discovery.py`, `connectors/__init__.py`, `connectors/rss.py`, `connectors/hackernews.py`, `connectors/producthunt.py`
 - `src/oda/schemas/` — `signal.py`, `candidate.py`, `evidence.py` (+ mcp counters), `scoring.py`, `meta.py`
 - `src/oda/stages/` — `_utils.py`; `s1_collect` – `s7_ic_score` (all real LLM); `s5_evidence` (real, 04A+04B+06 MCP); `s8_dedupe` (real ledger-backed)
 - `prompts/` — 8 real-instruction `.md` files
-- `tests/` — **189 tests passing** (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`, `test_llm`, `test_s1_collect` – `test_s7_ic_score`, `test_pipeline`, `test_mcp_registry`, `test_s5_mcp_integration`)
+- `tests/` — **225 tests passing** (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`, `test_llm`, `test_s1_collect` – `test_s7_ic_score`, `test_pipeline`, `test_mcp_registry`, `test_s5_mcp_integration`, `test_pdf`, `test_emailer`, `test_output_pdf_email`)
 - `tests/conftest.py` — autouse HTTP block + LLM block
 - `tests/helpers.py` — shared CLI mock helpers
 - `infra/docker/Dockerfile`
 - `config/oda_config.yaml`, `config/mcp_allowlist.yaml`
 
 **What is NOT yet implemented:**
-- PDF generation
 - AWS deployment (ECR/ECS/EventBridge/S3/SES)
 
 ### Environment
@@ -427,6 +441,17 @@ At minimum:
 - connector failure isolation (RuntimeError → mcp_failures incremented; Stage 5 completes) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
 - mcp.enabled=false fallback (mcp_calls_total==0; Stage 5 still produces links) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
 - discovery command writes JSON; does not modify allowlist ✅ (Feature 06 — `test_s5_mcp_integration.py`: `test_discovery_command`)
+- `build_run_pdf` file created / magic bytes / nonzero size / page count ✅ (Feature 07 — `test_pdf.py`)
+- filename template expansion ✅ (Feature 07 — `test_pdf.py`: `test_pdf_filename_template_expansion`)
+- missing section file skipped gracefully ✅ (Feature 07 — `test_pdf.py`: `test_missing_section_file_skipped_gracefully`)
+- no-fpdf2 raises ImportError ✅ (Feature 07 — `test_pdf.py`: `test_no_fpdf2_raises_import_error`)
+- `_strip_md` unit tests ✅ (Feature 07 — `test_pdf.py`: `TestStripMd`)
+- SES success path (sent=True, MIME structure, base64 PDF part, region, Source/Destinations) ✅ (Feature 07 — `test_emailer.py`)
+- SES failure paths (ClientError, generic Exception, ImportError → all `sent=False`, never raise) ✅ (Feature 07 — `test_emailer.py`)
+- SHIP run PDF+email flags set; meta.json written ✅ (Feature 07 — `test_output_pdf_email.py`)
+- soft failure isolation (PDF crash / email fail → meta.errors; meta.json still written) ✅ (Feature 07 — `test_output_pdf_email.py`)
+- halted/HOLD/KILL skips PDF+email ✅ (Feature 07 — `test_output_pdf_email.py`)
+- config gating (pdf disabled, email disabled, no recipients, SES disabled, SES mode != api) ✅ (Feature 07 — `test_output_pdf_email.py`)
 
 Command expectations:
 - `python3 -m oda run --type digital`

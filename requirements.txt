@@ -1,8 +1,11 @@
 click>=8.1
 pyyaml>=6.0
 pydantic>=2.0
+fpdf2>=2.7
 pytest>=7.0
 pytest-cov>=4.0
 # LLM provider SDKs (optional — only needed when provider != stub)
 openai>=1.0
 instructor>=0.4
+# AWS (optional — only needed for SES email delivery)
+# boto3>=1.26
