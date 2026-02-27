@@ -138,6 +138,23 @@ class SqsConfig(BaseModel):
     penalties: SqsPenaltiesConfig = Field(default_factory=SqsPenaltiesConfig)
 
 
+class ReferenceTraversalConfig(BaseModel):
+    enabled: bool = True
+    max_depth: int = 2
+    max_follow_links_per_document: int = 3
+    # Existing YAML field — parsed for backwards-compatibility and defence-in-depth.
+    require_feasibility_pass: bool = True
+    # Minimum RVS threshold to follow a reference (R2).
+    min_rvs_to_follow: int = 55
+
+
+class CorroborationConfig(BaseModel):
+    enabled: bool = True
+    min_keyword_overlap: float = 0.35
+    corroboration_bonus_per_hit: int = 5
+    max_bonus_per_link: int = 15
+
+
 class OdaConfig(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     run: RunConfig = Field(default_factory=RunConfig)
@@ -149,6 +166,8 @@ class OdaConfig(BaseModel):
     fetching: FetchingConfig = Field(default_factory=FetchingConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
     source_quality_scoring: SqsConfig = Field(default_factory=SqsConfig)
+    reference_traversal: ReferenceTraversalConfig = Field(default_factory=ReferenceTraversalConfig)
+    corroboration: CorroborationConfig = Field(default_factory=CorroborationConfig)
     avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
 
 

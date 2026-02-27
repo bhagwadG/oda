@@ -25,20 +25,28 @@ Key additions:
 - `tests/conftest.py` — autouse `_no_live_http` fixture patches `SafeFetcher.fetch → None` globally
 - `tests/test_source_store.py` + `tests/test_fetch.py` + `tests/test_s5_evidence.py` — new test files
 
+### Feature 04B — Reference Traversal + Corroboration + Better Ranking (DONE)
+Stage 5 extended with depth-limited reference traversal, deterministic corroboration scoring, and improved composite ranking.
+
+Key additions:
+- `src/oda/stages/s5_evidence.py` — `compute_rvs()` (RVS scoring for depth-2 follow decisions); `extract_claim_signatures()` + `apply_corroboration_bonus()` (numeric claim corroboration across distinct domains); `_extract_and_persist_outlinks()` (R0: outlinks stored as JSON in SQLite); breadth-first two-pass traversal (depth-1 then depth-2); composite rank score (`jaccard + tier_prior`)
+- `src/oda/source_store.py` — `outlinks_json` column + automatic `ALTER TABLE` migration on startup
+- `src/oda/config.py` — added `ReferenceTraversalConfig` (enabled, max_depth, max_follow_links_per_document, require_feasibility_pass, min_rvs_to_follow) + `CorroborationConfig` (enabled, min_keyword_overlap, bonus_per_hit, max_bonus_per_link)
+- `src/oda/schemas/candidate.py` — added `status: Literal["active","killed"] = "active"` and `kill_reason: str = ""`
+
 **What exists (cumulative):**
 - `pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`
 - `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`
-- `src/oda/schemas/` — `signal.py`, `candidate.py`, `evidence.py`, `scoring.py`, `meta.py`
-- `src/oda/stages/` — `s1_collect` through `s6_narrate`, `s7_ic_score` (stub); `s5_evidence` (real); `s8_dedupe` (real ledger-backed)
+- `src/oda/schemas/` — `signal.py`, `candidate.py` (+ status/kill_reason), `evidence.py`, `scoring.py`, `meta.py`
+- `src/oda/stages/` — `s1_collect` through `s6_narrate`, `s7_ic_score` (stub); `s5_evidence` (real, full 04A+04B); `s8_dedupe` (real ledger-backed)
 - `prompts/` — 8 placeholder `.md` files
-- `tests/` — 101 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`)
+- `tests/` — 114 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`)
 - `tests/conftest.py` — autouse HTTP block
 - `infra/docker/Dockerfile`
 - `config/oda_config.yaml`, `config/mcp_allowlist.yaml`
 
 **What is NOT yet implemented:**
 - Real LLM calls (stages 1–4, 6–7 return hardcoded stub data)
-- Reference traversal + corroboration (Feature 04B)
 - MCP connectors
 - PDF generation
 - AWS deployment (ECR/ECS/EventBridge/S3/SES)
@@ -48,6 +56,21 @@ Key additions:
 - Install: `python3 -m pip install -e ".[dev]"`
 - Test: `python3 -m pytest tests/ -v`
 - Run: `python3 -m oda run --type digital`
+
+---
+
+## 0B) Post-Feature Update Protocol (Automatic)
+
+After every feature is confirmed complete — without waiting to be asked — Claude must:
+
+1. Run `python3 -m pytest tests/ -q` and record the real passing count.
+2. Read all new/modified source files to verify what actually changed.
+3. Update **CLAUDE.md Section 0**: add the new `### Feature NN — <Name> (DONE)` entry; update cumulative file list and test count; remove newly-completed items from "What is NOT yet implemented".
+4. Update **CLAUDE.md Section 0A**: add implementer-reference contracts for the feature's new public API.
+5. Update **CLAUDE.md Section 10**: mark TODO tests ✅; add new test entries.
+6. Update **MEMORY.md** (`/Users/arunshyam/.claude/projects/-Users-arunshyam-arun-projects-oda/memory/MEMORY.md`): update status, add key design decisions, remove stale entries.
+
+Rules: test count must come from a real run; do not summarise files you haven't read; keep bullets concise.
 
 ---
 
@@ -98,9 +121,18 @@ s8: dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
   - 429/403 → exponential backoff + domain cooldown; other errors → `None`
 - `_ttl_for(url, config)` — looks up domain in `_DOMAIN_TTL_KEY`; falls back to `config.cache.ttls.default`
 - `_domain_meta(url)` — returns `(tier, source_type)` from `_DOMAIN_META`; falls back to `(4, "blog")`
-- `compute_sqs(url, title, text, published_date)` — deterministic; corroboration = 0 in 04A
-- `check_sqs_gate(links, gate)` — enforces all 5 gate thresholds from `EvidencePackGateConfig`
+- `compute_sqs(url, title, text, published_date)` — deterministic; corroboration applied as post-pass bonus in 04B
+- `check_sqs_gate(links, gate)` — enforces all 5 gate thresholds from `EvidencePackGateConfig`; evaluated after corroboration bonus
 - `conftest.py` `_no_live_http` fixture: autouse, patches `SafeFetcher.fetch → None` for all tests; individual tests override with `patch.object`
+
+### Reference traversal + corroboration (Feature 04B)
+- `compute_rvs(url, anchor)` — deterministic RVS [0,100]; primary-source type bonus (+30/+12/+5), numbers in anchor (+15), report-like URL path (+10), opinion/repost (-15), social/share (-25); used to select which depth-2 refs to follow
+- `extract_claim_signatures(text)` — regex extracts numeric tokens; builds `(number_str, keyword_frozenset)` from ±6-token window; min 2 keywords per signature
+- `apply_corroboration_bonus(links)` — groups signatures by number string; awards `+corroboration_bonus_per_hit` per cross-domain Jaccard(keyword_set) match ≥ threshold; capped at `max_bonus_per_link` per link; adjusts `EvidenceLink.sqs` in-place
+- `_extract_and_persist_outlinks(raw_html, base_url, store, canonical_url)` — extracts + filters outlinks on cache miss, stores as `outlinks_json` in SQLite (cap 200, http(s) only, filtered before cap)
+- **Traversal ordering**: breadth-first — all depth-1 links fetched first, then a second pass for depth-2 refs using balanced round-robin across parent docs
+- **`require_feasibility_pass`**: parsed from config; checks `candidate.status == "active"` and `candidate.kill_reason == ""`; guard is effectively a no-op in normal pipeline
+- `Candidate.status: Literal["active","killed"] = "active"` and `Candidate.kill_reason: str = ""` — added in 04B with safe defaults; no existing code breaks
 
 ### Python 3.9 constraints
 - **No backslashes inside f-string expressions** — extract to a variable first
@@ -300,6 +332,10 @@ At minimum:
 - safe-fetch caps test (simulated) ✅ (Feature 04A — `test_fetch.py`)
 - canonicalize URL + TTL cache tests ✅ (Feature 04A — `test_source_store.py`)
 - Stage 5 offline + mocked-fetcher integration tests ✅ (Feature 04A — `test_s5_evidence.py`)
+- RVS unit tests ✅ (Feature 04B — `test_s5_evidence.py`: `test_rvs_scores_primary_source_higher`)
+- corroboration bonus tests ✅ (Feature 04B — cross-domain bonus awarded; same-domain no bonus)
+- traversal depth + per-doc cap tests ✅ (Feature 04B — `test_reference_traversal_respects_depth_and_per_doc_cap`)
+- outlinks persistence on cache hit ✅ (Feature 04B — R0 add-on assertion in traversal test)
 
 Command expectations:
 - `python3 -m oda run --type digital`

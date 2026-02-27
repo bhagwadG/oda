@@ -154,6 +154,13 @@ reference_traversal:
   max_depth: 2
   max_follow_links_per_document: 3
   require_feasibility_pass: true
+  min_rvs_to_follow: 55
+
+corroboration:
+  enabled: true
+  min_keyword_overlap: 0.35
+  corroboration_bonus_per_hit: 5
+  max_bonus_per_link: 15
 
 topics:
   geography_weights:

@@ -1,27 +1,24 @@
 """Stage 5: Evidence Digest — safe fetch + canonical source cache + SQS gating.
 
-Design:
-1. Start from a curated seed URL set (keyed by run_type + geography).
-2. Fetch each seed page; extract outgoing links (pre-fetch ranking by anchor+URL).
-3. Score extracted links via Jaccard similarity against candidate tokens.
-4. Fetch top-ranked links in descending order until max_links or global cap.
-5. Score each fetched page with a deterministic SQS scorer.
-6. Enforce evidence-pack gates; set sqs_gate_passed.
-7. Return populated EvidencePack.
-
-Ref-traversal counters (refs_followed_total etc.) are zeroed — see Feature 04B.
+04B additions:
+- Persisted outlinks (R0): discovery + traversal work on cache hits without re-fetching.
+- Depth-2 reference traversal: breadth-first, balanced per parent (R1, R6).
+- Reference Value Score (RVS): deterministic filter for which refs to follow (R2).
+- Corroboration bonus: numeric claims confirmed across distinct domains (R3).
+- Composite rank_score = relevance + tier_prior replaces raw Jaccard for depth-1 (R4).
 """
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import re
 import unicodedata
 import urllib.parse
-from typing import Dict, FrozenSet, List, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from oda.config import OdaConfig
-from oda.fetch import SafeFetcher, extract_links
+from oda.fetch import FetchResult, SafeFetcher, extract_links
 from oda.schemas.candidate import Candidate
 from oda.schemas.evidence import EvidenceLink, EvidencePack
 from oda.source_store import SourceStore, canonicalize_url
@@ -134,6 +131,9 @@ _DOMAIN_META: Dict[str, Tuple[int, str]] = {
 }
 
 _DEFAULT_META: Tuple[int, str] = (4, "blog")
+
+# R4: tier priors used in rank_score = relevance + tier_prior
+_TIER_PRIOR: Dict[int, float] = {1: 0.20, 2: 0.12, 3: 0.10, 4: 0.06, 5: 0.04}
 
 # ---------------------------------------------------------------------------
 # Stopwords
@@ -316,6 +316,223 @@ def check_sqs_gate(links: List[EvidenceLink], gate) -> bool:  # type: ignore[typ
 
 
 # ---------------------------------------------------------------------------
+# Reference Value Score (R2)
+# ---------------------------------------------------------------------------
+
+_RVS_PRIMARY = frozenset(["policy", "dataset", "research", "repo"])
+_RVS_SECONDARY = frozenset(["blog", "news"])
+_RVS_REPORT_PATHS = (
+    "pdf", "report", "whitepaper", "dataset", "paper",
+    "arxiv", "gov", "tender", "budget", "notification",
+)
+_RVS_OPINION = ("opinion", "thoughts", "my take", "thread", "discussion", "repost")
+_RVS_SOCIAL_DOMAINS = frozenset([
+    "twitter.com", "x.com", "t.co", "facebook.com",
+    "linkedin.com", "instagram.com", "tiktok.com",
+])
+_RVS_SHARE_PATHS = ("share", "intent", "tweet")
+
+
+def compute_rvs(url: str, anchor: str) -> int:
+    """Return a Reference Value Score in [0, 100] from URL + anchor text only.
+
+    Used to rank and filter which depth-2 references to follow; not stored in
+    EvidenceLink or used in SQS directly.
+    """
+    _, source_type = _domain_meta(url)
+    score = 0
+
+    if source_type in _RVS_PRIMARY:
+        score += 30
+    elif source_type in _RVS_SECONDARY:
+        score += 12
+    else:
+        score += 5  # forum, marketplace
+
+    if _NUMBER_RE.search(anchor):
+        score += 15
+
+    url_path = urllib.parse.urlparse(url).path.lower()
+    if any(pat in url_path for pat in _RVS_REPORT_PATHS):
+        score += 10
+
+    anchor_lower = anchor.lower()
+    if any(p in anchor_lower for p in _RVS_OPINION):
+        score -= 15
+
+    domain = urllib.parse.urlparse(url).hostname or ""
+    if domain in _RVS_SOCIAL_DOMAINS or any(t in url_path for t in _RVS_SHARE_PATHS):
+        score -= 25
+
+    return max(0, min(100, score))
+
+
+# ---------------------------------------------------------------------------
+# Corroboration scoring (R3)
+# ---------------------------------------------------------------------------
+
+def extract_claim_signatures(text: str) -> List[Tuple[str, FrozenSet[str]]]:
+    """Extract (normalised_number, keyword_frozenset) claim signatures from page text.
+
+    Only signatures with ≥ 2 distinctive surrounding keywords are returned, so
+    bare years like "2025" with no context are filtered out.
+    """
+    tokens = text.split()
+    sigs: List[Tuple[str, FrozenSet[str]]] = []
+    for i, tok in enumerate(tokens):
+        bare = tok.strip(".,;:)([]")
+        if not _NUMBER_RE.fullmatch(bare):
+            continue
+        number_str = bare.replace(",", "")
+        window_start = max(0, i - 6)
+        window_end = min(len(tokens), i + 7)
+        window = tokens[window_start:i] + tokens[i + 1:window_end]
+        kw_set = _tokenize(" ".join(window))
+        if len(kw_set) >= 2:
+            sigs.append((number_str, kw_set))
+    return sigs
+
+
+def apply_corroboration_bonus(
+    links: List[EvidenceLink],
+    texts: Dict[str, str],
+    bonus_per_hit: int,
+    max_bonus: int,
+    min_overlap: float,
+) -> List[EvidenceLink]:
+    """Return a new list of EvidenceLinks with SQS adjusted for corroboration.
+
+    Rules (R3):
+    - A "hit" = same number + overlapping keyword context (Jaccard ≥ min_overlap)
+      confirmed on a DIFFERENT domain.
+    - Each link's SQS gains bonus_per_hit per hit, capped at max_bonus total.
+    - Same-domain matches do not count.
+    - Corroboration never creates or removes links; it only adjusts SQS.
+    """
+    if not links:
+        return links
+
+    from collections import defaultdict
+
+    # Build per-link claim signatures
+    link_sigs: Dict[str, List[Tuple[str, FrozenSet[str]]]] = {}
+    for lnk in links:
+        link_sigs[lnk.url] = extract_claim_signatures(texts.get(lnk.url, ""))
+
+    # Index: number_str → [(url, domain, kw_set), ...]
+    number_index: Dict[str, List[Tuple[str, str, FrozenSet[str]]]] = defaultdict(list)
+    for lnk in links:
+        domain = urllib.parse.urlparse(lnk.url).hostname or lnk.url
+        for num, kw_set in link_sigs.get(lnk.url, []):
+            number_index[num].append((lnk.url, domain, kw_set))
+
+    # Count hits per link
+    link_hits: Dict[str, int] = {lnk.url: 0 for lnk in links}
+    for entries in number_index.values():
+        if len(entries) < 2:
+            continue
+        for i in range(len(entries)):
+            url_i, dom_i, kw_i = entries[i]
+            for j in range(i + 1, len(entries)):
+                url_j, dom_j, kw_j = entries[j]
+                if dom_i == dom_j:
+                    continue
+                if jaccard(kw_i, kw_j) >= min_overlap:
+                    link_hits[url_i] = link_hits.get(url_i, 0) + 1
+                    link_hits[url_j] = link_hits.get(url_j, 0) + 1
+
+    # Apply bonuses (create new EvidenceLink objects via model_copy)
+    updated: List[EvidenceLink] = []
+    for lnk in links:
+        hits = link_hits.get(lnk.url, 0)
+        if hits > 0:
+            bonus = min(max_bonus, hits * bonus_per_hit)
+            new_sqs = min(100, max(0, lnk.sqs + bonus))
+            updated.append(lnk.model_copy(update={"sqs": new_sqs}))
+        else:
+            updated.append(lnk)
+    return updated
+
+
+# ---------------------------------------------------------------------------
+# Outlink persistence (R0)
+# ---------------------------------------------------------------------------
+
+_OUTLINKS_CAP = 200
+
+
+def _extract_and_persist_outlinks(
+    url: str,
+    result: FetchResult,
+    store: SourceStore,
+) -> List[Tuple[str, str]]:
+    """Return outlinks for a fetched page, persisting them on cache misses.
+
+    Cache miss (raw_html available): extract links, filter to http(s) + dedup by
+    canonical URL, cap at _OUTLINKS_CAP, persist to store, return.
+    Cache hit (raw_html empty): load previously persisted outlinks_json from store.
+    Returns [] if neither source is available.
+    """
+    if not result.from_cache and result.raw_html:
+        raw_links = extract_links(result.raw_html, url)
+        seen_c: set = set()
+        filtered: List[Tuple[str, str]] = []
+        for link_url, anchor in raw_links:
+            if urllib.parse.urlparse(link_url).scheme not in ("http", "https"):
+                continue
+            c = canonicalize_url(link_url)
+            if c in seen_c:
+                continue
+            seen_c.add(c)
+            filtered.append((link_url, anchor))
+        capped = filtered[:_OUTLINKS_CAP]
+        store.patch(result.canonical_url, {"outlinks_json": json.dumps(capped)})
+        return capped
+
+    # Cache hit or no raw_html: load from store
+    row = store.get(result.canonical_url)
+    if not row:
+        return []
+    raw = row.get("outlinks_json")
+    if not raw:
+        return []
+    try:
+        return json.loads(raw)
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# EvidenceLink builder (shared by depth-1 and depth-2 fetches)
+# ---------------------------------------------------------------------------
+
+def _build_evidence_link(url: str, result: FetchResult, candidate: Candidate) -> EvidenceLink:
+    """Build an EvidenceLink from a FetchResult and the current candidate."""
+    date_match = re.search(r"(\d{4}-\d{2}-\d{2})", url)
+    published_date = date_match.group(1) if date_match else ""
+    sqs = compute_sqs(url, result.title, result.text_content, published_date)
+    tier, source_type = _domain_meta(url)
+    gist_raw = result.text_content[:300].strip()
+    gist = (gist_raw + "...") if len(result.text_content) > 300 else gist_raw
+    if not gist:
+        host = urllib.parse.urlparse(url).hostname or url
+        gist = "Content from " + host
+    pain_snippet = candidate.pain_point[:120]
+    why = "Supports candidate pain point: " + pain_snippet
+    return EvidenceLink(
+        url=result.canonical_url,
+        title=result.title or url,
+        tier=tier,  # type: ignore[arg-type]
+        source_type=source_type,
+        sqs=sqs,
+        gist=gist,
+        why_it_matters=why,
+        published_date=published_date,
+        from_cache=result.from_cache,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Stage entry point
 # ---------------------------------------------------------------------------
 
@@ -323,12 +540,32 @@ def build_evidence_digest(
     candidate: Candidate,
     ctx: "RunContext",  # noqa: F821
 ) -> EvidencePack:
-    """Stage 5: Build an evidence-backed EvidencePack via safe HTTP fetching."""
+    """Stage 5: Build an evidence-backed EvidencePack via safe HTTP fetching.
+
+    Phase 1: Fetch seed pages; extract + rank candidate links (R0, R4).
+    Phase 2: Fetch depth-1 evidence links breadth-first until max_links (R0, R6-3).
+    Phase 3: Depth-2 reference traversal, breadth-first balanced (R0, R1, R2, R6-4).
+    Phase 4: Apply corroboration bonus (R3).
+    Phase 5: Re-check gate + return (R6-6).
+    """
     config: OdaConfig = ctx.config
+    rt_cfg = config.reference_traversal
+    corr_cfg = config.corroboration
     gate = config.quality_gates.evidence_pack
 
     store = SourceStore(config.app.source_store.path)
     fetcher = SafeFetcher(config=config.fetching, store=store)
+
+    # R6 step-7: require_feasibility_pass guard (Option A — Candidate has both fields).
+    traversal_enabled = rt_cfg.enabled
+    if traversal_enabled and rt_cfg.require_feasibility_pass:
+        if candidate.status != "active" or bool(candidate.kill_reason):
+            log.info(
+                "[s5] require_feasibility_pass blocked depth-2 for candidate %s (status=%s)",
+                candidate.id,
+                candidate.status,
+            )
+            traversal_enabled = False
 
     geo = candidate.geography
     run_type = ctx.run_type
@@ -338,86 +575,205 @@ def build_evidence_digest(
     cand_tokens = _candidate_tokens(candidate)
     log.info("[s5] candidate token sample: %s", sorted(cand_tokens)[:8])
 
+    # Run-level traversal state (R1)
+    seen_canonical_urls: set = set()
+    refs_followed_total = 0
+    refs_skipped_total = 0
+    max_depth_reached = 0
+    cache_hits = 0
+    cache_misses = 0
+
     # ------------------------------------------------------------------
-    # Phase 1: fetch seed pages; collect candidate links (pre-fetch ranking)
+    # Phase 1: fetch seed pages; collect + rank candidate links (R0, R4)
     # ------------------------------------------------------------------
-    discovered: List[Tuple[float, str, str]] = []  # (score, url, anchor)
-    seen: set = set()
+    discovered_canonicals: set = set()
+    discovered: List[Tuple[float, str, str]] = []  # (rank_score, url, anchor)
 
     for seed_url in seeds:
         ttl = _ttl_for(seed_url, config)
         result = fetcher.fetch(seed_url, ttl)
-        if result is None or not result.raw_html:
+        if result is None:
             continue
-        for link_url, anchor in extract_links(result.raw_html, seed_url):
+        seen_canonical_urls.add(result.canonical_url)
+        outlinks = _extract_and_persist_outlinks(seed_url, result, store)
+        for link_url, anchor in outlinks:
             canonical = canonicalize_url(link_url)
-            if canonical in seen:
+            if canonical in seen_canonical_urls or canonical in discovered_canonicals:
                 continue
-            seen.add(canonical)
-            score = jaccard(cand_tokens, _link_tokens(link_url, anchor))
-            discovered.append((score, link_url, anchor))
+            discovered_canonicals.add(canonical)
+            tier, _ = _domain_meta(link_url)
+            relevance = jaccard(cand_tokens, _link_tokens(link_url, anchor))
+            rank_score = relevance + _TIER_PRIOR.get(tier, 0.06)
+            discovered.append((rank_score, link_url, anchor))
 
     discovered.sort(key=lambda x: x[0], reverse=True)
     log.info("[s5] %d candidate links ranked for fetch", len(discovered))
 
     # ------------------------------------------------------------------
-    # Phase 2: fetch ranked links until max_links or cap exhausted
+    # Phase 2: fetch depth-1 evidence links (breadth-first, R6-step3)
     # ------------------------------------------------------------------
     evidence_links: List[EvidenceLink] = []
-    cache_hits = 0
-    cache_misses = 0
+    evidence_texts: Dict[str, str] = {}   # canonical_url → text_content (for R3)
+    # Triples kept for depth-2 pass: (original_url, FetchResult, outlinks)
+    depth1_triples: List[Tuple[str, FetchResult, List[Tuple[str, str]]]] = []
 
-    for _score, link_url, _anchor in discovered:
+    for _rank, link_url, _anchor in discovered:
         if len(evidence_links) >= gate.max_links:
             break
         if fetcher.fetch_count >= config.fetching.global_fetch_cap_per_run:
-            log.warning("[s5] global cap reached; stopping at %d links", len(evidence_links))
+            log.warning("[s5] global cap reached; stopping at %d depth-1 links", len(evidence_links))
             break
+
+        canonical = canonicalize_url(link_url)
+        if canonical in seen_canonical_urls:
+            continue
 
         ttl = _ttl_for(link_url, config)
         result = fetcher.fetch(link_url, ttl)
         if result is None:
             continue
 
+        seen_canonical_urls.add(result.canonical_url)
         if result.from_cache:
             cache_hits += 1
         else:
             cache_misses += 1
 
-        # Date heuristic: look for YYYY-MM-DD in URL path
-        date_match = re.search(r"(\d{4}-\d{2}-\d{2})", link_url)
-        published_date = date_match.group(1) if date_match else ""
+        # Persist/load outlinks now so Phase 3 can use them from cache hits too.
+        outlinks = _extract_and_persist_outlinks(link_url, result, store)
+        depth1_triples.append((link_url, result, outlinks))
 
-        sqs = compute_sqs(link_url, result.title, result.text_content, published_date)
-        tier, source_type = _domain_meta(link_url)
+        ev = _build_evidence_link(link_url, result, candidate)
+        evidence_links.append(ev)
+        evidence_texts[result.canonical_url] = result.text_content
 
-        gist_raw = result.text_content[:300].strip()
-        gist = (gist_raw + "...") if len(result.text_content) > 300 else gist_raw
-        if not gist:
-            host = urllib.parse.urlparse(link_url).hostname or link_url
-            gist = "Content from " + host
-
-        pain_snippet = candidate.pain_point[:120]
-        why = "Supports candidate pain point: " + pain_snippet
-
-        evidence_links.append(
-            EvidenceLink(
-                url=result.canonical_url,
-                title=result.title or link_url,
-                tier=tier,  # type: ignore[arg-type]
-                source_type=source_type,
-                sqs=sqs,
-                gist=gist,
-                why_it_matters=why,
-                published_date=published_date,
-                from_cache=result.from_cache,
-            )
-        )
-
-    log.info("[s5] %d evidence links built", len(evidence_links))
+    if evidence_links:
+        max_depth_reached = 1
+    log.info("[s5] %d depth-1 evidence links built", len(evidence_links))
 
     # ------------------------------------------------------------------
-    # Phase 3: gate + return
+    # Phase 3: depth-2 reference traversal (breadth-first, balanced; R1, R2, R6-4)
+    # ------------------------------------------------------------------
+    if traversal_enabled and rt_cfg.max_depth >= 2 and len(evidence_links) < gate.max_links:
+        # Build per-parent queues sorted by (-rvs, -relevance, tier) so best ref is first.
+        queued_refs: set = set()  # prevents same URL appearing in multiple parent queues
+        # Each item in a queue: (-rvs, -relevance, tier_val, ref_url, anchor)
+        parent_queues: List[List[Tuple]] = []
+
+        for parent_url, parent_result, parent_outlinks in depth1_triples:
+            parent_canonical = parent_result.canonical_url
+            queue: List[Tuple] = []
+            for ref_url, anchor in parent_outlinks:
+                ref_canonical = canonicalize_url(ref_url)
+                # Pre-"considered" filters: self-links, already-seen, cross-queue dups.
+                if ref_canonical == parent_canonical:
+                    continue
+                if ref_canonical in seen_canonical_urls:
+                    continue
+                if ref_canonical in queued_refs:
+                    continue
+                # Now "considered" — apply RVS filter.
+                rvs = compute_rvs(ref_url, anchor)
+                if rvs < rt_cfg.min_rvs_to_follow:
+                    refs_skipped_total += 1
+                    log.debug("[s5] ref skip below_min_rvs rvs=%d url=%s", rvs, ref_url)
+                    continue
+                queued_refs.add(ref_canonical)
+                relevance = jaccard(cand_tokens, _link_tokens(ref_url, anchor))
+                tier_val, _ = _domain_meta(ref_url)
+                queue.append((-rvs, -relevance, tier_val, ref_url, anchor))
+
+            queue.sort()  # best refs first (lowest -rvs = highest rvs)
+            parent_queues.append(queue)
+
+        per_parent_followed: List[int] = [0] * len(parent_queues)
+        global_cap_hit = False
+
+        while True:
+            any_progress = False
+            limit_hit = False
+
+            for pi, queue in enumerate(parent_queues):
+                if len(evidence_links) >= gate.max_links:
+                    limit_hit = True
+                    break
+
+                # Drain items that exceed this parent's per-doc cap.
+                while queue and per_parent_followed[pi] >= rt_cfg.max_follow_links_per_document:
+                    item = queue.pop(0)
+                    refs_skipped_total += 1
+                    log.debug("[s5] ref skip per_doc_cap url=%s", item[3])
+
+                if not queue:
+                    continue
+
+                # Global cap: count all remaining items in all queues and stop.
+                if fetcher.fetch_count >= config.fetching.global_fetch_cap_per_run:
+                    for q in parent_queues:
+                        refs_skipped_total += len(q)
+                        q.clear()
+                    global_cap_hit = True
+                    break
+
+                _, _, _, ref_url, anchor = queue.pop(0)
+                ref_canonical = canonicalize_url(ref_url)
+                seen_canonical_urls.add(ref_canonical)
+
+                ttl = _ttl_for(ref_url, config)
+                ref_result = fetcher.fetch(ref_url, ttl)
+                if ref_result is None:
+                    refs_skipped_total += 1
+                    log.debug("[s5] ref skip safe_fetcher_skip url=%s", ref_url)
+                    continue
+
+                if ref_result.from_cache:
+                    cache_hits += 1
+                else:
+                    cache_misses += 1
+
+                per_parent_followed[pi] += 1
+                refs_followed_total += 1
+                any_progress = True
+                max_depth_reached = 2
+
+                ev = _build_evidence_link(ref_url, ref_result, candidate)
+                evidence_links.append(ev)
+                evidence_texts[ref_result.canonical_url] = ref_result.text_content
+
+            if global_cap_hit or limit_hit or not any_progress:
+                break
+
+        # Drain remaining per_doc_cap items (only when not stopped by global_cap,
+        # which already cleared all queues; and only when stopped by limit or no-progress).
+        if not global_cap_hit:
+            for pi, queue in enumerate(parent_queues):
+                for item in queue:
+                    if per_parent_followed[pi] >= rt_cfg.max_follow_links_per_document:
+                        refs_skipped_total += 1
+                        log.debug("[s5] ref skip per_doc_cap url=%s", item[3])
+                    # else: stopped by gate.max_links; these refs were not needed.
+
+    log.info(
+        "[s5] refs_followed=%d refs_skipped=%d max_depth=%d",
+        refs_followed_total,
+        refs_skipped_total,
+        max_depth_reached,
+    )
+
+    # ------------------------------------------------------------------
+    # Phase 4: corroboration bonus (R3)
+    # ------------------------------------------------------------------
+    if corr_cfg.enabled and len(evidence_links) >= 2:
+        evidence_links = apply_corroboration_bonus(
+            evidence_links,
+            evidence_texts,
+            corr_cfg.corroboration_bonus_per_hit,
+            corr_cfg.max_bonus_per_link,
+            corr_cfg.min_keyword_overlap,
+        )
+
+    # ------------------------------------------------------------------
+    # Phase 5: gate + return
     # ------------------------------------------------------------------
     gate_passed = check_sqs_gate(evidence_links, gate)
     if not gate_passed:
@@ -427,9 +783,9 @@ def build_evidence_digest(
         candidate_id=candidate.id,
         links=evidence_links,
         sqs_gate_passed=gate_passed,
-        refs_followed_total=0,
-        refs_skipped_total=0,
-        max_depth_reached=0,
+        refs_followed_total=refs_followed_total,
+        refs_skipped_total=refs_skipped_total,
+        max_depth_reached=max_depth_reached,
         cache_hits=cache_hits,
         cache_misses=cache_misses,
         fetch_count_by_domain=dict(fetcher.fetch_count_by_domain),

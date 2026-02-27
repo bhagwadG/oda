@@ -409,3 +409,301 @@ class TestBuildEvidenceDigestWithMockedFetcher:
             pack = build_evidence_digest(candidate, ctx)
 
         assert pack.sqs_gate_passed is False
+
+
+# ---------------------------------------------------------------------------
+# compute_rvs
+# ---------------------------------------------------------------------------
+
+class TestComputeRvs:
+    def test_primary_source_scores_higher_than_forum(self):
+        from oda.stages.s5_evidence import compute_rvs
+        gov_score = compute_rvs("https://dpiit.gov.in/reports/annual-2024", "Annual report")
+        forum_score = compute_rvs("https://quora.com/What-is-GST", "My opinion on GST")
+        assert gov_score > forum_score
+
+    def test_numeric_anchor_bonus(self):
+        from oda.stages.s5_evidence import compute_rvs
+        base_url = "https://nasscom.in/report/sme-2024"
+        no_num = compute_rvs(base_url, "Read more")
+        with_num = compute_rvs(base_url, "42% reduction in compliance time")
+        assert with_num > no_num
+
+    def test_social_share_penalty(self):
+        from oda.stages.s5_evidence import compute_rvs
+        share_url = "https://twitter.com/share?url=https://example.com"
+        blog_url = "https://randomtechblog.io/post/gst-software"
+        share_score = compute_rvs(share_url, "Share this")
+        blog_score = compute_rvs(blog_url, "GST software review")
+        assert share_score <= blog_score
+
+
+# ---------------------------------------------------------------------------
+# extract_claim_signatures
+# ---------------------------------------------------------------------------
+
+class TestExtractClaimSignatures:
+    def test_extracts_percentage_with_context(self):
+        from oda.stages.s5_evidence import extract_claim_signatures
+        text = "Companies report a 40% reduction in compliance hours after switching software."
+        sigs = extract_claim_signatures(text)
+        numbers = [s[0] for s in sigs]
+        assert "40%" in numbers
+
+    def test_requires_two_keywords(self):
+        from oda.stages.s5_evidence import extract_claim_signatures
+        # Only 1 keyword in window ("Revenue") → filtered out (<2 required)
+        text = "Revenue 2025."
+        sigs = extract_claim_signatures(text)
+        numbers = [s[0] for s in sigs]
+        assert "2025" not in numbers
+
+    def test_normalises_comma_numbers(self):
+        from oda.stages.s5_evidence import extract_claim_signatures
+        text = "Over 50,000 businesses registered in India for e-invoicing compliance."
+        sigs = extract_claim_signatures(text)
+        numbers = [s[0] for s in sigs]
+        assert "50000" in numbers
+
+
+# ---------------------------------------------------------------------------
+# apply_corroboration_bonus
+# ---------------------------------------------------------------------------
+
+class TestApplyCorroborationBonus:
+    def test_bonus_awarded_cross_domain(self):
+        from oda.stages.s5_evidence import apply_corroboration_bonus
+        link_a = _make_evidence_link("https://nasscom.in/report", 60)
+        link_b = _make_evidence_link("https://entrackr.com/article", 55)
+        texts = {
+            "https://nasscom.in/report": "SMEs report 42% reduction in GST compliance burden after switching to software.",
+            "https://entrackr.com/article": "India SMEs see 42% drop in compliance hours due to GST automation software.",
+        }
+        result = apply_corroboration_bonus(
+            [link_a, link_b], texts,
+            bonus_per_hit=10, max_bonus=20, min_overlap=0.1,
+        )
+        sqs_values = {r.url: r.sqs for r in result}
+        assert sqs_values["https://nasscom.in/report"] > 60
+        assert sqs_values["https://entrackr.com/article"] > 55
+
+    def test_no_bonus_same_domain(self):
+        from oda.stages.s5_evidence import apply_corroboration_bonus
+        link_a = _make_evidence_link("https://nasscom.in/report1", 60)
+        link_b = _make_evidence_link("https://nasscom.in/report2", 58)
+        texts = {
+            "https://nasscom.in/report1": "SMEs see 42% reduction in GST compliance due to automation software.",
+            "https://nasscom.in/report2": "India SMEs report 42% drop in compliance hours using GST automation software.",
+        }
+        result = apply_corroboration_bonus(
+            [link_a, link_b], texts,
+            bonus_per_hit=10, max_bonus=20, min_overlap=0.2,
+        )
+        sqs_values = {r.url: r.sqs for r in result}
+        assert sqs_values["https://nasscom.in/report1"] == 60
+        assert sqs_values["https://nasscom.in/report2"] == 58
+
+    def test_bonus_capped_at_max(self):
+        from oda.stages.s5_evidence import apply_corroboration_bonus
+        links = [_make_evidence_link(f"https://domain{i}.com/page", 50) for i in range(6)]
+        texts = {
+            f"https://domain{i}.com/page": (
+                "Study shows 99% improvement in GST compliance efficiency for Indian SMEs using automation software."
+            )
+            for i in range(6)
+        }
+        result = apply_corroboration_bonus(
+            links, texts,
+            bonus_per_hit=8, max_bonus=15, min_overlap=0.2,
+        )
+        for r in result:
+            assert r.sqs <= 50 + 15
+
+    def test_sqs_clamped_at_100(self):
+        from oda.stages.s5_evidence import apply_corroboration_bonus
+        link_a = _make_evidence_link("https://nasscom.in/report", 95)
+        link_b = _make_evidence_link("https://entrackr.com/article", 70)
+        texts = {
+            "https://nasscom.in/report": "India SMEs reduce GST compliance burden by 42% using automation software.",
+            "https://entrackr.com/article": "SMEs report 42% drop in GST compliance hours with software automation.",
+        }
+        result = apply_corroboration_bonus(
+            [link_a, link_b], texts,
+            bonus_per_hit=20, max_bonus=30, min_overlap=0.2,
+        )
+        for r in result:
+            assert r.sqs <= 100
+
+
+# ---------------------------------------------------------------------------
+# TestReferenceTraversal — integration tests (depth-2)
+# ---------------------------------------------------------------------------
+
+class TestReferenceTraversal:
+    """Tests for depth-2 reference traversal inside build_evidence_digest (R1/R2)."""
+
+    _SEED_HTML = (
+        "<html><body>"
+        '<a href="https://nasscom.in/report">NASSCOM report</a> '
+        '<a href="https://entrackr.com/article">Entrackr article</a>'
+        "</body></html>"
+    )
+
+    _EVIDENCE_HTML_TEMPLATE = (
+        "<html><body>"
+        "GST automation software helps Indian SMEs reduce compliance burden by 42%."
+        ' <a href="https://pib.gov.in/ref{i}a">PIB press release {i}a (40% reduction data)</a>'
+        ' <a href="https://pib.gov.in/ref{i}b">PIB secondary report {i}b</a>'
+        ' <a href="https://pib.gov.in/ref{i}c">PIB tertiary data {i}c</a>'
+        ' <a href="https://quora.com/share?opinion={i}">Share this opinion</a>'
+        "</body></html>"
+    )
+
+    def _build_pages(self):
+        pages = {}
+        pages["https://entrackr.com/"] = _make_fetch_result(
+            "https://entrackr.com/", "Seed", self._SEED_HTML
+        )
+        for domain, idx in [("https://nasscom.in/report", 1), ("https://entrackr.com/article", 2)]:
+            html = self._EVIDENCE_HTML_TEMPLATE.format(i=idx)
+            pages[domain] = _make_fetch_result(domain, f"Evidence {idx}", html)
+        for idx in [1, 2]:
+            for suffix in ["a", "b", "c"]:
+                ref_url = f"https://pib.gov.in/ref{idx}{suffix}"
+                pages[ref_url] = _make_fetch_result(ref_url, f"PIB ref {idx}{suffix}")
+        return pages
+
+    def test_traversal_respects_per_doc_cap(self, tmp_path):
+        """max_follow_links_per_document=2 → at most 2 depth-2 refs per depth-1 parent."""
+        from oda.stages.s5_evidence import build_evidence_digest
+
+        pages = self._build_pages()
+
+        def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
+            return pages.get(url)
+
+        config = OdaConfig()
+        config.app.source_store.path = str(tmp_path / "s.sqlite")
+        config.fetching.jitter_seconds_min = 0
+        config.fetching.jitter_seconds_max = 0
+        config.fetching.respect_robots_txt = False
+        config.fetching.global_fetch_cap_per_run = 60
+        config.reference_traversal.enabled = True
+        config.reference_traversal.max_depth = 2
+        config.reference_traversal.max_follow_links_per_document = 2
+        config.reference_traversal.min_rvs_to_follow = 20
+        config.reference_traversal.require_feasibility_pass = False
+
+        ctx = RunContext(
+            run_type="digital",
+            run_date=_TODAY,
+            config=config,
+            output_dir=tmp_path / "out",
+            slug="gst-auto",
+        )
+
+        with patch.object(_fetch_mod.SafeFetcher, "fetch", side_effect=side_effect):
+            pack = build_evidence_digest(_make_candidate(), ctx)
+
+        d1_urls = {"https://nasscom.in/report", "https://entrackr.com/article"}
+        depth2_urls = {lk.url for lk in pack.links} - d1_urls
+        assert pack.refs_followed_total <= 4        # 2 parents × 2 cap
+        assert pack.max_depth_reached == 2
+        assert len(depth2_urls) > 0
+
+    def test_traversal_disabled_keeps_counters_zero(self, tmp_path):
+        """reference_traversal.enabled=False → no depth-2 refs or traversal counters."""
+        from oda.stages.s5_evidence import build_evidence_digest
+
+        pages = self._build_pages()
+
+        def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
+            return pages.get(url)
+
+        config = OdaConfig()
+        config.app.source_store.path = str(tmp_path / "s.sqlite")
+        config.fetching.jitter_seconds_min = 0
+        config.fetching.jitter_seconds_max = 0
+        config.fetching.respect_robots_txt = False
+        config.reference_traversal.enabled = False
+
+        ctx = RunContext(
+            run_type="digital",
+            run_date=_TODAY,
+            config=config,
+            output_dir=tmp_path / "out",
+            slug="gst-auto",
+        )
+
+        with patch.object(_fetch_mod.SafeFetcher, "fetch", side_effect=side_effect):
+            pack = build_evidence_digest(_make_candidate(), ctx)
+
+        assert pack.refs_followed_total == 0
+        assert pack.refs_skipped_total == 0
+        assert pack.max_depth_reached <= 1
+
+    def test_r0_cache_hit_uses_persisted_outlinks(self, tmp_path):
+        """Cache hit (from_cache=True, raw_html='') yields depth-2 refs via outlinks_json."""
+        import json as _json
+        from oda.source_store import SourceStore
+        from oda.stages.s5_evidence import build_evidence_digest
+
+        store_path = str(tmp_path / "s.sqlite")
+        store = SourceStore(store_path)
+        store.put(
+            {
+                "canonical_url": "https://nasscom.in/report",
+                "original_url": "https://nasscom.in/report",
+                "title": "NASSCOM report",
+                "text_content": "GST automation benefit 42% for Indian SMEs software compliance.",
+                "content_hash": "abc",
+                "status_code": 200,
+                "content_type": "text/html",
+                "etag": "",
+                "last_modified": "",
+                "outlinks_json": _json.dumps([
+                    ["https://pib.gov.in/persisted-ref", "PIB official data 40% reduction"],
+                ]),
+            }
+        )
+
+        seed_html = '<html><body><a href="https://nasscom.in/report">NASSCOM report</a></body></html>'
+
+        def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
+            if url == "https://entrackr.com/":
+                return _make_fetch_result("https://entrackr.com/", "Seed", seed_html)
+            if url == "https://nasscom.in/report":
+                return _make_fetch_result(
+                    "https://nasscom.in/report", "NASSCOM report", html="", from_cache=True
+                )
+            if url == "https://pib.gov.in/persisted-ref":
+                return _make_fetch_result("https://pib.gov.in/persisted-ref", "PIB ref")
+            return None
+
+        config = OdaConfig()
+        config.app.source_store.path = store_path
+        config.fetching.jitter_seconds_min = 0
+        config.fetching.jitter_seconds_max = 0
+        config.fetching.respect_robots_txt = False
+        config.fetching.global_fetch_cap_per_run = 60
+        config.reference_traversal.enabled = True
+        config.reference_traversal.max_depth = 2
+        config.reference_traversal.max_follow_links_per_document = 3
+        config.reference_traversal.min_rvs_to_follow = 0
+        config.reference_traversal.require_feasibility_pass = False
+
+        ctx = RunContext(
+            run_type="digital",
+            run_date=_TODAY,
+            config=config,
+            output_dir=tmp_path / "out",
+            slug="gst-auto",
+        )
+
+        with patch.object(_fetch_mod.SafeFetcher, "fetch", side_effect=side_effect):
+            pack = build_evidence_digest(_make_candidate(), ctx)
+
+        urls = {lk.url for lk in pack.links}
+        assert "https://pib.gov.in/persisted-ref" in urls, (
+            "depth-2 ref from persisted outlinks_json should appear in evidence_links"
+        )

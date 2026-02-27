@@ -108,6 +108,12 @@ class SourceStore:
     def _init_db(self) -> None:
         with self._conn() as conn:
             conn.execute(self._CREATE_TABLE)
+            # R0 migration: add outlinks_json column if it doesn't exist yet.
+            # SQLite raises OperationalError when the column already exists.
+            try:
+                conn.execute("ALTER TABLE sources ADD COLUMN outlinks_json TEXT")
+            except sqlite3.OperationalError:
+                pass  # column already present
             conn.commit()
 
     # ------------------------------------------------------------------
@@ -148,4 +154,23 @@ class SourceStore:
         )
         with self._conn() as conn:
             conn.execute(sql, list(record.values()))
+            conn.commit()
+
+    def patch(self, canonical_url: str, updates: dict) -> None:
+        """Update specific columns for an existing record.  No-op if not found.
+
+        Unlike ``put``, this does NOT overwrite columns that are not listed in
+        ``updates``.  Use it to set ``outlinks_json`` after a live fetch without
+        risking nulling out ``text_content`` or other fields.
+        """
+        if not updates:
+            return
+        cols = list(updates.keys())
+        set_clause = ", ".join(f"{c} = ?" for c in cols)
+        values = [updates[c] for c in cols] + [canonical_url]
+        with self._conn() as conn:
+            conn.execute(
+                f"UPDATE sources SET {set_clause} WHERE canonical_url = ?",
+                values,
+            )
             conn.commit()
