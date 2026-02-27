@@ -171,6 +171,9 @@ def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJs
             cache_misses=pack.cache_misses,
             http_fetches_total=pack.cache_misses,
             fetch_count_by_domain=pack.fetch_count_by_domain,
+            mcp_calls_total=pack.mcp_calls_total,
+            mcp_cache_hits=pack.mcp_cache_hits,
+            mcp_failures_by_connector=pack.mcp_failures_by_connector,
         )
 
     quality_gates = QualityGateResults()

@@ -80,11 +80,21 @@ class ModelsConfig(BaseModel):
     token_budgets: dict[str, int] = Field(default_factory=dict)
 
 
+class McpDiscoveryConfig(BaseModel):
+    enabled: bool = False
+    candidates_path: str = "ledger/mcp_candidates.json"
+    max_candidates: int = 20
+
+
 class McpConfig(BaseModel):
     enabled: bool = True
     prefer_mcp_over_http: bool = True
     allow_writes: bool = False
+    allow_connectors_requiring_credentials: bool = False
     connectors: list[str] = Field(default_factory=list)
+    cache_ttl_seconds: int = 21600
+    allowlist_path: str = "config/mcp_allowlist.yaml"
+    discovery: McpDiscoveryConfig = Field(default_factory=McpDiscoveryConfig)
 
 
 class FetchingConfig(BaseModel):

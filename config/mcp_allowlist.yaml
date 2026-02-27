@@ -5,14 +5,19 @@
 
 version: 1
 
+limits:
+  max_items_per_connector_per_run: 30
+  max_requests_per_connector_per_run: 60
+
 connectors:
   - id: "rss"
     enabled: true
     read_only: true
-    # Implementation hint: could be an MCP server, a library wrapper, or a tool adapter.
-    # If using an MCP server, specify how to reach it.
+    requires_credentials: false
     transport: "internal"  # internal | http
-    endpoint: ""           # e.g. "http://localhost:8765" if transport=http
+    endpoint: ""
+    connector_mode: "evidence"
+    api_domains: []        # empty: connector HTTP may reach allowed_domains (§3D)
     allowed_domains:
       - "aws.amazon.com"
       - "stripe.com"
@@ -36,36 +41,39 @@ connectors:
       - "makeinindia.com"
       - "bis.gov.in"
       - "nseindia.com"
-    notes: "Prefer RSS/Atom feeds when available; fallback to safe HTTP index fetching."
+    notes: "Prefer RSS/Atom feeds; evidence URLs filtered to allowed_domains."
 
   - id: "hackernews"
     enabled: true
     read_only: true
+    requires_credentials: false
     transport: "internal"
     endpoint: ""
-    allowed_domains:
-      - "news.ycombinator.com"
-    notes: "Use for front page, new, show HN, and keyword search; no scraping required."
+    connector_mode: "seed"
+    api_domains:
+      - "hn.algolia.com"
+      - "hacker-news.firebaseio.com"
+    allowed_domains: []    # seed connector: safety rule applies via _DOMAIN_META
+    notes: "Use Algolia HN Search API or Firebase REST; no HTML scraping."
 
   - id: "producthunt"
     enabled: true
     read_only: true
+    requires_credentials: false
     transport: "internal"
     endpoint: ""
-    allowed_domains:
+    connector_mode: "seed"
+    api_domains:
       - "producthunt.com"
-    notes: "Use API-backed retrieval where possible; otherwise treat as optional and be gentle."
+      - "www.producthunt.com"
+    allowed_domains: []    # seed connector: safety rule applies via _DOMAIN_META
+    notes: "Use RSS feed (producthunt.com/feed); no credentials required."
 
 security:
   allow_write_tools: false
   allow_connectors_requiring_credentials: false
   # If you later enable credentialed connectors, require explicit per-connector approval.
   require_pinned_version: true
-
-limits:
-  # Connector-level caps (in addition to global fetching caps)
-  max_items_per_connector_per_run: 30
-  max_requests_per_connector_per_run: 60
 
 logging:
   # Ensure meta.json captures MCP vs HTTP usage

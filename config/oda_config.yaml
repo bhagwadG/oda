@@ -70,14 +70,17 @@ aws:
 
 mcp:
   enabled: true
+  allowlist_path: config/mcp_allowlist.yaml
+  cache_ttl_seconds: 21600
   prefer_mcp_over_http: true
   allow_writes: false
+  allow_connectors_requiring_credentials: false
   connectors:
     - "rss"
     - "hackernews"
     - "producthunt"
   discovery:
-    enabled: true
+    enabled: false
     candidates_path: "ledger/mcp_candidates.json"
     max_candidates: 20
 

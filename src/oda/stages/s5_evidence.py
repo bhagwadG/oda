@@ -10,15 +10,18 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import logging
 import re
+import time
 import unicodedata
 import urllib.parse
 from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from oda.config import OdaConfig
 from oda.fetch import FetchResult, SafeFetcher, extract_links
+from oda.mcp.types import McpItem
 from oda.schemas.candidate import Candidate
 from oda.schemas.evidence import EvidenceLink, EvidencePack
 from oda.source_store import SourceStore, canonicalize_url
@@ -533,6 +536,21 @@ def _build_evidence_link(url: str, result: FetchResult, candidate: Candidate) ->
 
 
 # ---------------------------------------------------------------------------
+# MCP helpers
+# ---------------------------------------------------------------------------
+
+def _mcp_cache_key(connector_id: str, query: str, run_type: str, geography: str) -> str:
+    h = hashlib.sha256(
+        (query + "|" + run_type + "|" + geography).encode()
+    ).hexdigest()[:16]
+    return "mcp://" + connector_id + "/" + h
+
+
+def _domain_of(url: str) -> str:
+    return urllib.parse.urlparse(url).hostname or ""
+
+
+# ---------------------------------------------------------------------------
 # Stage entry point
 # ---------------------------------------------------------------------------
 
@@ -567,10 +585,107 @@ def build_evidence_digest(
             )
             traversal_enabled = False
 
-    geo = candidate.geography
+    # ------------------------------------------------------------------
+    # MCP preamble: Steps 0–4 (Feature 06)
+    # ------------------------------------------------------------------
+
+    # Step 0 — counter init + geo normalisation (unconditional so Step 4 can use geo
+    # even when mcp.enabled=false).
+    mcp_calls_total = 0
+    mcp_cache_hits = 0
+    mcp_failures_by_connector: Dict[str, int] = {}
+    mcp_seed_urls: set = set()
+
+    geo = (candidate.geography or "global").strip().lower()
+    if geo not in {"india", "us", "global"}:
+        geo = "global"
+
+    if not ctx.config.mcp.enabled:
+        pass  # skip all MCP logic; mcp_seed_urls stays empty
+    else:
+        # Step 1 — build candidate query string (deterministic, ≤ 256 chars)
+        query = " ".join(filter(None, [
+            candidate.title,
+            candidate.buyer,
+            candidate.pain_point,
+            candidate.wedge,
+            candidate.geography,
+        ]))[:256]
+
+        # Step 2 — load registry
+        from oda.mcp.allowlist import build_registry
+        registry = build_registry(
+            ctx.config.mcp.allowlist_path,
+            mcp_config=ctx.config.mcp,
+        )
+
+        # Step 3 — collect MCP seed URLs
+        for connector in registry.connectors:
+            mcp_key = _mcp_cache_key(
+                connector.connector_id, query, ctx.run_type, geo
+            )
+            ttl_seconds = int(ctx.config.mcp.cache_ttl_seconds)
+
+            try:
+                if store.is_fresh(mcp_key, ttl_seconds):
+                    mcp_cache_hits += 1
+                    cached = store.get(mcp_key) or {}
+                    raw = cached.get("text_content") or "[]"
+                    items = [McpItem(**d) for d in json.loads(raw)]
+                else:
+                    mcp_calls_total += 1
+                    items = connector.fetch_items(
+                        query=query,
+                        run_type=ctx.run_type,
+                        geography=geo,
+                        max_items=registry.max_items_per_connector,
+                    )
+                    store.put({
+                        "canonical_url": mcp_key,
+                        "original_url": mcp_key,
+                        "domain": "mcp." + connector.connector_id,
+                        "fetched_at": time.time(),
+                        "text_content": json.dumps([item.model_dump() for item in items]),
+                    })
+
+                if connector.allowed_domains:
+                    allowed = set(connector.allowed_domains)
+                elif connector.connector_mode == "seed":
+                    # Seed connectors with no explicit allowlist fall back to curated map.
+                    allowed = set(_DOMAIN_META.keys())
+                else:
+                    allowed = set()
+
+                for item in items:
+                    canon = canonicalize_url(item.url)
+                    if _domain_of(canon) in allowed:
+                        mcp_seed_urls.add(canon)
+
+            except Exception as exc:
+                mcp_failures_by_connector[connector.connector_id] = (
+                    mcp_failures_by_connector.get(connector.connector_id, 0) + 1
+                )
+                log.warning("[mcp] connector=%s error=%s", connector.connector_id, exc)
+
+    # Step 4 — combine MCP seeds + HTTP seeds (deterministic order + dedup)
     run_type = ctx.run_type
     type_seeds = _SEEDS.get(run_type, {})
-    seeds: List[str] = type_seeds.get(geo) or type_seeds.get("global") or []
+    geo_seeds: List[str] = type_seeds.get(geo) or type_seeds.get("global") or []
+
+    def _stable_dedupe(urls: List[str]) -> List[str]:
+        seen: set = set()
+        out: List[str] = []
+        for u in urls:
+            if u in seen:
+                continue
+            seen.add(u)
+            out.append(u)
+        return out
+
+    if ctx.config.mcp.prefer_mcp_over_http:
+        seeds: List[str] = _stable_dedupe(sorted(mcp_seed_urls) + geo_seeds)
+    else:
+        seeds = _stable_dedupe(geo_seeds + sorted(mcp_seed_urls))
 
     cand_tokens = _candidate_tokens(candidate)
     log.info("[s5] candidate token sample: %s", sorted(cand_tokens)[:8])
@@ -779,7 +894,8 @@ def build_evidence_digest(
     if not gate_passed:
         log.warning("[s5] SQS gate NOT passed (%d links)", len(evidence_links))
 
-    return EvidencePack(
+    # Step 6 — record MCP stats onto pack so pipeline._build_meta() can read them
+    pack = EvidencePack(
         candidate_id=candidate.id,
         links=evidence_links,
         sqs_gate_passed=gate_passed,
@@ -789,4 +905,8 @@ def build_evidence_digest(
         cache_hits=cache_hits,
         cache_misses=cache_misses,
         fetch_count_by_domain=dict(fetcher.fetch_count_by_domain),
+        mcp_calls_total=mcp_calls_total,
+        mcp_cache_hits=mcp_cache_hits,
+        mcp_failures_by_connector=mcp_failures_by_connector,
     )
+    return pack

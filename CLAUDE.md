@@ -50,20 +50,40 @@ Key additions:
 - `tests/helpers.py` — shared `cli_mock_query` / `cli_candidate` / etc. for CLI integration tests
 - `tests/test_llm.py`, `test_s1_collect.py` – `test_s7_ic_score.py`, `test_pipeline.py` — new test files (62 new tests)
 
+### Feature 06 — MCP-First Ingestion + Dynamic Discovery (DONE)
+Stage 5 now runs MCP connectors (RSS, HackerNews, ProductHunt) before HTTP fetching to expand the seed URL set. Allowlist-enforced, read-only, no-credentials policy. Dynamic discovery writes `ledger/mcp_candidates.json` (suggest-only).
+
+Key additions:
+- `src/oda/mcp/__init__.py`, `types.py` — `McpItem`, `McpConnector` Protocol, `McpRegistry` dataclass
+- `src/oda/mcp/allowlist.py` — `build_registry(path, mcp_config)`: loads YAML, enforces `read_only`, `requires_credentials`, `enabled`; returns `McpRegistry`
+- `src/oda/mcp/registry.py` — `_make_connector(entry, url_opener=None)`: maps IDs to connector classes via lazy import
+- `src/oda/mcp/discovery.py` — `run_discovery(config, max_requests)`: V1 static list of 5 curated MCP server candidates
+- `src/oda/mcp/connectors/rss.py` — `RssConnector` (`connector_mode="evidence"`): fetches RSS/Atom from `allowed_domains`
+- `src/oda/mcp/connectors/hackernews.py` — `HackerNewsConnector` (`connector_mode="seed"`): Algolia HN Search API
+- `src/oda/mcp/connectors/producthunt.py` — `ProductHuntConnector` (`connector_mode="seed"`): PH RSS feed
+- `src/oda/stages/s5_evidence.py` — MCP preamble (Steps 0–6): geo normalisation, registry load, per-connector cache check, seed URL expansion + safety filtering; MCP stats recorded on returned `EvidencePack`
+- `src/oda/schemas/evidence.py` — added `mcp_calls_total`, `mcp_cache_hits`, `mcp_failures_by_connector` to `EvidencePack`
+- `src/oda/config.py` — added `McpDiscoveryConfig`; extended `McpConfig` with `allowlist_path`, `cache_ttl_seconds`, `allow_connectors_requiring_credentials`, `discovery`
+- `src/oda/pipeline.py` — extended `CacheFetchStats(...)` in `_build_meta()` with 3 MCP kwargs
+- `src/oda/cli.py` — added `mcp` command group with `discover` subcommand
+- `config/oda_config.yaml` — updated `mcp:` block with new fields; `discovery.enabled: false`
+- `config/mcp_allowlist.yaml` — full rewrite: added `requires_credentials`, `connector_mode`, `api_domains`; hackernews/producthunt `allowed_domains: []`
+- `tests/test_mcp_registry.py` + `tests/test_s5_mcp_integration.py` — 13 new tests
+
 **What exists (cumulative):**
 - `pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`
-- `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`, `llm.py`
-- `src/oda/schemas/` — `signal.py`, `candidate.py` (+ status/kill_reason), `evidence.py`, `scoring.py` (+ total_score validator), `meta.py`
-- `src/oda/stages/` — `_utils.py` (shared helpers); `s1_collect` through `s7_ic_score` (all real LLM calls); `s5_evidence` (real, full 04A+04B); `s8_dedupe` (real ledger-backed)
-- `prompts/` — 8 real-instruction `.md` files (s1–s4, s6, s7 have system prompts; s5, s8 are stubs)
-- `tests/` — 176 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`, `test_llm`, `test_s1_collect` – `test_s7_ic_score`, `test_pipeline`)
+- `src/oda/` — `cli.py` (+ mcp group), `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`, `llm.py`
+- `src/oda/mcp/` — `__init__.py`, `types.py`, `allowlist.py`, `registry.py`, `discovery.py`, `connectors/__init__.py`, `connectors/rss.py`, `connectors/hackernews.py`, `connectors/producthunt.py`
+- `src/oda/schemas/` — `signal.py`, `candidate.py`, `evidence.py` (+ mcp counters), `scoring.py`, `meta.py`
+- `src/oda/stages/` — `_utils.py`; `s1_collect` – `s7_ic_score` (all real LLM); `s5_evidence` (real, 04A+04B+06 MCP); `s8_dedupe` (real ledger-backed)
+- `prompts/` — 8 real-instruction `.md` files
+- `tests/` — **189 tests passing** (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`, `test_llm`, `test_s1_collect` – `test_s7_ic_score`, `test_pipeline`, `test_mcp_registry`, `test_s5_mcp_integration`)
 - `tests/conftest.py` — autouse HTTP block + LLM block
 - `tests/helpers.py` — shared CLI mock helpers
 - `infra/docker/Dockerfile`
 - `config/oda_config.yaml`, `config/mcp_allowlist.yaml`
 
 **What is NOT yet implemented:**
-- MCP connectors
 - PDF generation
 - AWS deployment (ECR/ECS/EventBridge/S3/SES)
 
@@ -164,6 +184,27 @@ s8: dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
 - Stage name strings (stored in `LlmUsage.stage`): `s1_collect`, `s2_filter`, `s3_synthesize`, `s4_feasibility`, `s6_narrate`, `s7_ic_score`
 - `IcScoreResult.total_score: int = 0` + `@model_validator(mode="after")` auto-computes from `rubric.total`; default `0` ensures instructor omits it from required fields
 - `conftest.py` `_no_live_llm` fixture: autouse, patches `LlmClient._call_provider_api → RuntimeError`; stub provider unaffected (never calls `_call_provider_api`)
+
+### MCP connectors + allowlist (Feature 06)
+- `McpItem(BaseModel)` — fields: `url`, `title=""`, `summary=""`, `published_date=""`, `source=""`; internal transfer object, not surfaced in `meta.json`
+- `McpConnector(Protocol)` — interface: `connector_id`, `connector_mode` (`"seed"|"evidence"`), `allowed_domains: list[str]`; `fetch_items(*, query, run_type, geography, max_items) -> list[McpItem]`
+- `McpRegistry` — dataclass: `connectors: list[McpConnector]`, `max_items_per_connector: int = 30`, `max_requests_per_connector: int = 60`
+- `build_registry(path: str, mcp_config: Any) -> McpRegistry` — loads `config/mcp_allowlist.yaml`; enforces `enabled`, `read_only` (raises `ValueError` if `not read_only and not allow_writes`), `requires_credentials` (raises if `True and not allow_connectors_requiring_credentials`); filters by `mcp_config.connectors` if non-empty (raises `ValueError` for unknown IDs)
+- `_make_connector(entry: dict, url_opener=None) -> Any` — maps `entry["id"]` to `RssConnector | HackerNewsConnector | ProductHuntConnector`; raises `ValueError` for unknown IDs
+- `run_discovery(config, max_requests=10) -> list[dict]` — V1 static; returns sorted-by-score candidates capped at `config.mcp.discovery.max_candidates`; no network calls
+- **MCP preamble in Stage 5** (Steps 0–6 in `build_evidence_digest`):
+  - Step 0: counters init + `geo` normalised unconditionally (so Step 4 works even when `mcp.enabled=false`)
+  - Step 1: `query = " ".join(...)[:256]` from candidate fields
+  - Step 2: `build_registry(ctx.config.mcp.allowlist_path, mcp_config=ctx.config.mcp)`
+  - Step 3: per-connector: check `store.is_fresh(mcp_key, cache_ttl_seconds)` → cache hit increments `mcp_cache_hits`; miss calls `fetch_items()` and stores JSON in `SourceStore`; domain filter applied by `connector_mode`
+  - Step 4: `seeds = _stable_dedupe(sorted(mcp_seed_urls) + geo_seeds)` if `prefer_mcp_over_http`, else reversed order
+  - Step 6: `pack.mcp_calls_total`, `mcp_cache_hits`, `mcp_failures_by_connector` written before return
+- **MCP cache key**: `mcp://{connector_id}/{sha256(query|run_type|geography)[:16]}` — stored in `SourceStore.text_content` as JSON list of `McpItem` dicts
+- **Seed connector safety rule**: `connector_mode="evidence"` → filter by `allowed_domains`; `connector_mode="seed"` with `allowed_domains=[]` → only URLs whose hostname is in `_DOMAIN_META`
+- **CLI**: `oda mcp discover [--config PATH] [--max-requests N]` — writes `ledger/mcp_candidates.json`; never modifies allowlist
+- `McpConfig` new fields: `allowlist_path: str = "config/mcp_allowlist.yaml"`, `cache_ttl_seconds: int = 21600`, `allow_connectors_requiring_credentials: bool = False`, `discovery: McpDiscoveryConfig`
+- `EvidencePack` new fields: `mcp_calls_total: int = 0`, `mcp_cache_hits: int = 0`, `mcp_failures_by_connector: dict[str, int]`
+- Each connector class accepts `url_opener=None` (defaults to `urllib.request.urlopen`) for test injection
 
 ### Python 3.9 constraints
 - **No backslashes inside f-string expressions** — extract to a variable first
@@ -373,6 +414,19 @@ At minimum:
 - pipeline budget stats populated ✅ (Feature 05 — `test_pipeline.py`: `test_budget_stats_populated`)
 - no skeleton warning with real provider ✅ (Feature 05 — `test_pipeline.py`: `test_no_skeleton_warning_with_real_provider`)
 - skeleton warning present with stub ✅ (Feature 05 — `test_pipeline.py`: `test_skeleton_warning_present_with_stub`)
+- valid allowlist loads → correct connector count + limits ✅ (Feature 06 — `test_mcp_registry.py`: `test_valid_allowlist_loads`)
+- disabled connector excluded from registry ✅ (Feature 06 — `test_mcp_registry.py`: `test_disabled_connector_excluded`)
+- non-read-only connector raises ValueError ✅ (Feature 06 — `test_mcp_registry.py`: `test_non_read_only_connector_rejected`)
+- missing `api_domains` key treated as [] ✅ (Feature 06 — `test_mcp_registry.py`: `test_missing_api_domains_treated_as_empty`)
+- credentialed connector raises ValueError ✅ (Feature 06 — `test_mcp_registry.py`: `test_credentialed_connector_rejected`)
+- `mcp.connectors` filter + unknown ID raises ✅ (Feature 06 — `test_mcp_registry.py`: `test_config_connector_filter`)
+- evidence-mode connector adds filtered URLs to seed set ✅ (Feature 06 — `test_s5_mcp_integration.py`)
+- seed-mode connector applies safety rule (empty allowed_domains → _DOMAIN_META only) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
+- evidence-mode domain enforcement (off-domain URLs discarded) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
+- MCP cache hit path (fetch_items not called; mcp_cache_hits==1) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
+- connector failure isolation (RuntimeError → mcp_failures incremented; Stage 5 completes) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
+- mcp.enabled=false fallback (mcp_calls_total==0; Stage 5 still produces links) ✅ (Feature 06 — `test_s5_mcp_integration.py`)
+- discovery command writes JSON; does not modify allowlist ✅ (Feature 06 — `test_s5_mcp_integration.py`: `test_discovery_command`)
 
 Command expectations:
 - `python3 -m oda run --type digital`

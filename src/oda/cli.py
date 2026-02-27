@@ -123,3 +123,24 @@ def run_command(run_type: str | None, scheduled: bool, config_path: str | None) 
         )
         ledger_path = Path(config.app.ledger_path)
         append_ledger(entry, ledger_path)
+
+
+@cli.group("mcp")
+def mcp_group() -> None:
+    """MCP connector management commands."""
+
+
+@mcp_group.command("discover")
+@click.option("--config", "config_path", default=None)
+@click.option("--max-requests", default=10, show_default=True)
+def discover_command(config_path: "str | None", max_requests: int) -> None:
+    """Discover MCP connector candidates (suggest-only; does not modify allowlist)."""
+    import json
+    from pathlib import Path as _Path
+    config = load_config(config_path)
+    from oda.mcp.discovery import run_discovery
+    candidates = run_discovery(config, max_requests=max_requests)
+    out_path = _Path(config.mcp.discovery.candidates_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(candidates, indent=2), encoding="utf-8")
+    click.echo(f"Discovery complete. {len(candidates)} candidates written to {out_path}")

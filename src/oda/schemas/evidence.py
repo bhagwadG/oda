@@ -26,3 +26,6 @@ class EvidencePack(BaseModel):
     cache_hits: int = 0
     cache_misses: int = 0
     fetch_count_by_domain: dict[str, int] = Field(default_factory=dict)
+    mcp_calls_total: int = 0
+    mcp_cache_hits: int = 0
+    mcp_failures_by_connector: dict[str, int] = Field(default_factory=dict)
