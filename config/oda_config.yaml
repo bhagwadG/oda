@@ -1,0 +1,165 @@
+# config/oda_config.yaml
+# ODA runtime configuration (non-secrets).
+# Secrets (LLM keys, AWS creds) should come from env vars / AWS Secrets Manager.
+
+app:
+  name: "oda"
+  timezone: "America/New_York"
+  outputs_dir: "outputs"
+  ledger_path: "ledger/ledger.jsonl"
+  source_store:
+    type: "sqlite"
+    path: "ledger/sources.sqlite"
+
+run:
+  max_candidates: 3
+  max_signal_cards_total: 100
+
+cadence:
+  scheduled_days:
+    monday: "digital"
+    wednesday: "digital"
+    friday: "physical"
+  run_time_local: "09:02"
+
+email:
+  enabled: true
+  to:
+    - "YOUR_EMAIL_HERE@example.com"
+  from: "YOUR_VERIFIED_SES_SENDER@example.com"
+  subject_prefix: "ODA"
+  include_exec_brief_inline: true
+
+  # PDF attachment is REQUIRED.
+  pdf_attachment:
+    enabled: true
+    # What content goes into the PDF. At minimum include exec brief + evidence.
+    include_sections:
+      - "exec_brief"
+      - "evidence"
+      - "economics"
+      - "competitors"
+      - "mvp_prd"
+      - "validation_plan"
+    filename_template: "ODA_{type}_{date}_{slug}.pdf"
+
+  # Do not attach raw markdown artifacts when PDF is enabled (keep emails small).
+  attach_artifacts: false
+  include_s3_links: true
+
+delivery:
+  local_write_enabled: true
+  s3:
+    enabled: true
+    bucket: "YOUR_S3_BUCKET_NAME"
+    prefix: "oda/outputs"
+    presign_urls: true
+    presign_ttl_seconds: 604800
+
+aws:
+  region: "us-east-1"
+  secrets:
+    llm_api_key_secret_name: "oda/llm_api_key"
+    ses_smtp_secret_name: "oda/ses_smtp"
+  ses:
+    enabled: true
+    mode: "api"  # api recommended; supports PDF attachment via SendRawEmail
+    configuration_set: ""
+  cloudwatch:
+    log_level: "INFO"
+
+mcp:
+  enabled: true
+  prefer_mcp_over_http: true
+  allow_writes: false
+  connectors:
+    - "rss"
+    - "hackernews"
+    - "producthunt"
+  discovery:
+    enabled: true
+    candidates_path: "ledger/mcp_candidates.json"
+    max_candidates: 20
+
+models:
+  scout: "cheap"
+  filter: "cheap"
+  synthesis: "medium"
+  evidence: "medium"
+  narration: "best"
+  scoring: "best"
+  dedupe: "cheap"
+  token_budgets:
+    scout: 4000
+    filter: 2000
+    synthesis: 6000
+    evidence: 8000
+    narration: 12000
+    scoring: 4000
+    dedupe: 2000
+
+quality_gates:
+  evidence_pack:
+    min_links: 8
+    max_links: 12
+    min_links_sqs_70: 6
+    min_links_sqs_85: 2
+    max_links_below_sqs_60: 2
+    min_distinct_tiers: 2
+    min_distinct_source_types: 2
+  ic_scoring:
+    ship_threshold: 30
+    max_score: 40
+
+source_quality_scoring:
+  weights:
+    authority: 30
+    primariness: 20
+    recency_fit: 15
+    specificity: 15
+    corroboration: 20
+  penalties:
+    promotional_without_substance: 15
+    repost_without_primary: 10
+    prediction_without_mechanism: 10
+    paywalled_unverifiable: 10
+
+fetching:
+  per_domain_concurrency: 1
+  global_fetch_cap_per_run: 45
+  jitter_seconds_min: 3
+  jitter_seconds_max: 12
+  timeout_seconds: 20
+  max_retries: 3
+  backoff_base_seconds: 3
+  domain_cooldown_seconds: 300
+  respect_robots_txt: true
+  allow_paywalled_sources: false
+  prefer_rss_when_available: true
+  conditional_get: true
+
+cache:
+  ttls:
+    hn_front_or_trending: 86400
+    github_trending: 86400
+    producthunt: 172800
+    job_boards: 259200
+    research_and_blogs: 2592000
+    policy_and_budget: 7776000
+    marketplaces_and_listings: 604800
+  target_max_new_summarizations_ratio: 0.20
+
+reference_traversal:
+  enabled: true
+  max_depth: 2
+  max_follow_links_per_document: 3
+  require_feasibility_pass: true
+
+topics:
+  geography_weights:
+    india: 1.0
+    us: 0.6
+  avoid_categories:
+    - "developer_productivity"
+  caution_categories:
+    - "heavy_government_clearance"

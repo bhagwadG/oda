@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from oda.config import OdaConfig
+from oda.schemas.candidate import Candidate
+from oda.schemas.evidence import EvidencePack
+from oda.schemas.meta import (
+    BudgetStats,
+    CacheFetchStats,
+    EvidenceDigestStats,
+    KilledCandidate,
+    MetaJson,
+    PdfEmailStats,
+    PipelineResults,
+    QualityGateResults,
+)
+from oda.schemas.scoring import IcScoreResult
+from oda.schemas.signal import SignalCard
+from oda.stages.s1_collect import collect_signals
+from oda.stages.s2_filter import filter_signals
+from oda.stages.s3_synthesize import synthesize_candidates
+from oda.stages.s4_feasibility import check_feasibility
+from oda.stages.s5_evidence import build_evidence_digest
+from oda.stages.s6_narrate import NarrativeArtifacts, narrate_outputs
+from oda.stages.s7_ic_score import ic_score
+from oda.stages.s8_dedupe import DedupeResult, dedupe_and_commit
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class RunContext:
+    run_type: Literal["digital", "physical"]
+    run_date: str  # YYYY-MM-DD
+    config: OdaConfig
+    output_dir: Path
+    slug: str = "stub"
+
+    @property
+    def run_id(self) -> str:
+        return f"{self.run_date}_{self.run_type}_{self.slug}"
+
+
+@dataclass
+class PipelineResult:
+    ctx: RunContext
+    signals: list[SignalCard] = field(default_factory=list)
+    filtered_signals: list[SignalCard] = field(default_factory=list)
+    candidates: list[Candidate] = field(default_factory=list)
+    feasible_candidates: list[Candidate] = field(default_factory=list)
+    killed_candidates: list[KilledCandidate] = field(default_factory=list)
+    evidence_pack: EvidencePack | None = None
+    narrative: NarrativeArtifacts | None = None
+    score_result: IcScoreResult | None = None
+    dedupe_result: DedupeResult | None = None
+    meta: MetaJson | None = None
+
+
+def run_pipeline(ctx: RunContext) -> PipelineResult:
+    result = PipelineResult(ctx=ctx)
+
+    log.info("[s1] Collecting signals...")
+    result.signals = collect_signals(ctx)
+    log.info(f"[s1] {len(result.signals)} signals collected")
+
+    log.info("[s2] Filtering signals...")
+    result.filtered_signals = filter_signals(result.signals, ctx)
+    log.info(f"[s2] {len(result.filtered_signals)} signals after filter")
+
+    log.info("[s3] Synthesizing candidates...")
+    result.candidates = synthesize_candidates(result.filtered_signals, ctx)
+    log.info(f"[s3] {len(result.candidates)} candidates synthesized")
+
+    log.info("[s4] Feasibility check...")
+    result.feasible_candidates, result.killed_candidates = check_feasibility(
+        result.candidates, ctx
+    )
+    log.info(
+        f"[s4] {len(result.feasible_candidates)} feasible, "
+        f"{len(result.killed_candidates)} killed"
+    )
+
+    if not result.feasible_candidates:
+        log.warning("[s4] No feasible candidates — pipeline halted.")
+        result.meta = _build_meta(ctx, result, halted=True)
+        return result
+
+    candidate = result.feasible_candidates[0]
+
+    log.info(f"[s5] Building evidence digest for: {candidate.title}")
+    result.evidence_pack = build_evidence_digest(candidate, ctx)
+    log.info(f"[s5] {len(result.evidence_pack.links)} evidence links")
+
+    log.info("[s6] Narrating outputs...")
+    result.narrative = narrate_outputs(candidate, result.evidence_pack, ctx)
+
+    log.info("[s7] IC scoring...")
+    result.score_result = ic_score(
+        result.narrative, result.evidence_pack, candidate, ctx
+    )
+    log.info(
+        f"[s7] Score: {result.score_result.total_score} → {result.score_result.verdict}"
+    )
+
+    log.info("[s8] Dedupe and commit...")
+    result.dedupe_result = dedupe_and_commit(candidate, result.score_result, ctx)
+    log.info(f"[s8] Dedupe status: {result.dedupe_result.status}")
+
+    result.meta = _build_meta(ctx, result, halted=False)
+    return result
+
+
+def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJson:
+    candidate = result.feasible_candidates[0] if result.feasible_candidates else None
+    pack = result.evidence_pack
+    score = result.score_result
+    dedupe = result.dedupe_result
+
+    pipeline_results = PipelineResults(
+        signals_collected=len(result.signals),
+        signals_after_filter=len(result.filtered_signals),
+        candidates_synthesized=len(result.candidates),
+        candidates_after_feasibility=len(result.feasible_candidates),
+        candidate_shipped_id=candidate.id if candidate else "",
+        candidate_shipped_title=candidate.title if candidate else "",
+    )
+
+    evidence_stats = EvidenceDigestStats()
+    if pack:
+        sqs_values = [lnk.sqs for lnk in pack.links]
+        tiers = {lnk.tier for lnk in pack.links}
+        source_types = {lnk.source_type for lnk in pack.links}
+        evidence_stats = EvidenceDigestStats(
+            links_total=len(pack.links),
+            links_sqs_gte_70=sum(1 for s in sqs_values if s >= 70),
+            links_sqs_gte_85=sum(1 for s in sqs_values if s >= 85),
+            links_sqs_lt_60=sum(1 for s in sqs_values if s < 60),
+            distinct_tiers=len(tiers),
+            distinct_source_types=len(source_types),
+            sqs_gate_passed=pack.sqs_gate_passed,
+            refs_followed_total=pack.refs_followed_total,
+            refs_skipped_total=pack.refs_skipped_total,
+            max_depth_reached=pack.max_depth_reached,
+        )
+
+    cache_stats = CacheFetchStats()
+    if pack:
+        cache_stats = CacheFetchStats(
+            cache_hits=pack.cache_hits,
+            cache_misses=pack.cache_misses,
+            http_fetches_total=pack.cache_misses,
+            fetch_count_by_domain=pack.fetch_count_by_domain,
+        )
+
+    quality_gates = QualityGateResults()
+    if score and dedupe:
+        quality_gates = QualityGateResults(
+            sqs_gate_passed=pack.sqs_gate_passed if pack else False,
+            ic_score=score.total_score,
+            ic_verdict=score.verdict,
+            dedupe_result=dedupe.status,
+            final_decision=score.verdict if dedupe.status == "novel" else "KILL",
+        )
+
+    return MetaJson(
+        run_id=ctx.run_id,
+        run_date=ctx.run_date,
+        run_type=ctx.run_type,
+        timezone=ctx.config.app.timezone,
+        models={
+            stage: getattr(ctx.config.models, stage, "unknown")
+            for stage in ["scout", "filter", "synthesis", "evidence", "narration", "scoring", "dedupe"]
+        },
+        pipeline_results=pipeline_results,
+        evidence_digest=evidence_stats,
+        cache_and_fetch_stats=cache_stats,
+        budget_and_cost=BudgetStats(),
+        quality_gates=quality_gates,
+        pdf_and_email=PdfEmailStats(pdf_generated=False, email_sent=False),
+        killed_candidates=result.killed_candidates,
+        warnings=["Skeleton run: no real LLM calls or web fetches performed."] if not halted else [],
+        errors=[],
+    )

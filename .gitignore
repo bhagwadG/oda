@@ -1,0 +1,63 @@
+# =============================================================================
+# ODA — .gitignore
+# =============================================================================
+
+# --- Secrets & env ---
+.env
+.env.*
+!.env.example
+
+# --- Run outputs (generated per run; not committed) ---
+outputs/*
+!outputs/.gitkeep
+
+# --- Ledger data (append-only runtime data) ---
+ledger/*
+!ledger/.gitkeep
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+wheels/
+MANIFEST
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+.env/
+.virtualenv/
+
+# --- Testing & coverage ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.lcov
+
+# --- Type checkers ---
+.mypy_cache/
+.ruff_cache/
+.pytype/
+
+# --- Editors & OS ---
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.iml
+
+# --- Docker ---
+infra/docker/*.env

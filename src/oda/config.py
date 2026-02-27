@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class SourceStoreConfig(BaseModel):
+    type: str = "sqlite"
+    path: str = "ledger/sources.sqlite"
+
+
+class AppConfig(BaseModel):
+    name: str = "oda"
+    timezone: str = "America/New_York"
+    outputs_dir: str = "outputs"
+    ledger_path: str = "ledger/ledger.jsonl"
+    source_store: SourceStoreConfig = Field(default_factory=SourceStoreConfig)
+
+
+class RunConfig(BaseModel):
+    max_candidates: int = 3
+    max_signal_cards_total: int = 100
+
+
+class CadenceConfig(BaseModel):
+    scheduled_days: dict[str, str] = Field(
+        default_factory=lambda: {
+            "monday": "digital",
+            "wednesday": "digital",
+            "friday": "physical",
+        }
+    )
+    run_time_local: str = "09:02"
+
+
+class EmailConfig(BaseModel):
+    enabled: bool = True
+    to: list[str] = Field(default_factory=list)
+    from_: str = Field("", alias="from")
+    subject_prefix: str = "ODA"
+    include_exec_brief_inline: bool = True
+    attach_artifacts: bool = False
+    include_s3_links: bool = True
+
+    model_config = {"populate_by_name": True}
+
+
+class IcScoringGateConfig(BaseModel):
+    ship_threshold: int = 30
+    max_score: int = 40
+
+
+class EvidencePackGateConfig(BaseModel):
+    min_links: int = 8
+    max_links: int = 12
+    min_links_sqs_70: int = 6
+    min_links_sqs_85: int = 2
+    max_links_below_sqs_60: int = 2
+    min_distinct_tiers: int = 2
+    min_distinct_source_types: int = 2
+
+
+class QualityGatesConfig(BaseModel):
+    evidence_pack: EvidencePackGateConfig = Field(default_factory=EvidencePackGateConfig)
+    ic_scoring: IcScoringGateConfig = Field(default_factory=IcScoringGateConfig)
+
+
+class ModelsConfig(BaseModel):
+    scout: str = "cheap"
+    filter: str = "cheap"
+    synthesis: str = "medium"
+    evidence: str = "medium"
+    narration: str = "best"
+    scoring: str = "best"
+    dedupe: str = "cheap"
+    token_budgets: dict[str, int] = Field(default_factory=dict)
+
+
+class McpConfig(BaseModel):
+    enabled: bool = True
+    prefer_mcp_over_http: bool = True
+    allow_writes: bool = False
+    connectors: list[str] = Field(default_factory=list)
+
+
+class FetchingConfig(BaseModel):
+    per_domain_concurrency: int = 1
+    global_fetch_cap_per_run: int = 45
+    jitter_seconds_min: int = 3
+    jitter_seconds_max: int = 12
+    timeout_seconds: int = 20
+    max_retries: int = 3
+
+
+class OdaConfig(BaseModel):
+    app: AppConfig = Field(default_factory=AppConfig)
+    run: RunConfig = Field(default_factory=RunConfig)
+    cadence: CadenceConfig = Field(default_factory=CadenceConfig)
+    email: EmailConfig = Field(default_factory=EmailConfig)
+    quality_gates: QualityGatesConfig = Field(default_factory=QualityGatesConfig)
+    models: ModelsConfig = Field(default_factory=ModelsConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
+    fetching: FetchingConfig = Field(default_factory=FetchingConfig)
+    avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
+
+
+def _flatten_config(raw: dict[str, Any]) -> dict[str, Any]:
+    """Pull top-level topic avoid_categories into root for easy access."""
+    result = dict(raw)
+    topics = raw.get("topics", {})
+    if "avoid_categories" in topics:
+        result["avoid_categories"] = topics["avoid_categories"]
+    return result
+
+
+def load_config(path: str | Path | None = None) -> OdaConfig:
+    """Load ODA config from YAML file. Falls back to defaults if file not found."""
+    if path is None:
+        path = os.environ.get("ODA_CONFIG_PATH", "config/oda_config.yaml")
+
+    config_path = Path(path)
+    if not config_path.exists():
+        return OdaConfig()
+
+    with config_path.open() as f:
+        raw = yaml.safe_load(f) or {}
+
+    raw = _flatten_config(raw)
+    return OdaConfig.model_validate(raw)

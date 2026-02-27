@@ -1,0 +1,72 @@
+# config/mcp_allowlist.yaml
+# Explicit allowlist of MCP connectors that ODA is permitted to use.
+# Dynamic discovery may suggest new connectors in ledger/mcp_candidates.json,
+# but runtime must use ONLY this allowlist.
+
+version: 1
+
+connectors:
+  - id: "rss"
+    enabled: true
+    read_only: true
+    # Implementation hint: could be an MCP server, a library wrapper, or a tool adapter.
+    # If using an MCP server, specify how to reach it.
+    transport: "internal"  # internal | http
+    endpoint: ""           # e.g. "http://localhost:8765" if transport=http
+    allowed_domains:
+      - "aws.amazon.com"
+      - "stripe.com"
+      - "netflixtechblog.com"
+      - "engineering.atspotify.com"
+      - "cloud.google.com"
+      - "anthropic.com"
+      - "openai.com"
+      - "deepmind.google"
+      - "ycombinator.com"
+      - "producthunt.com"
+      - "inc42.com"
+      - "entrackr.com"
+      - "yourstory.com"
+      - "meity.gov.in"
+      - "indiabudget.gov.in"
+      - "rbi.org.in"
+      - "dpiit.gov.in"
+      - "data.gov.in"
+      - "ibef.org"
+      - "makeinindia.com"
+      - "bis.gov.in"
+      - "nseindia.com"
+    notes: "Prefer RSS/Atom feeds when available; fallback to safe HTTP index fetching."
+
+  - id: "hackernews"
+    enabled: true
+    read_only: true
+    transport: "internal"
+    endpoint: ""
+    allowed_domains:
+      - "news.ycombinator.com"
+    notes: "Use for front page, new, show HN, and keyword search; no scraping required."
+
+  - id: "producthunt"
+    enabled: true
+    read_only: true
+    transport: "internal"
+    endpoint: ""
+    allowed_domains:
+      - "producthunt.com"
+    notes: "Use API-backed retrieval where possible; otherwise treat as optional and be gentle."
+
+security:
+  allow_write_tools: false
+  allow_connectors_requiring_credentials: false
+  # If you later enable credentialed connectors, require explicit per-connector approval.
+  require_pinned_version: true
+
+limits:
+  # Connector-level caps (in addition to global fetching caps)
+  max_items_per_connector_per_run: 30
+  max_requests_per_connector_per_run: 60
+
+logging:
+  # Ensure meta.json captures MCP vs HTTP usage
+  record_connector_stats: true
