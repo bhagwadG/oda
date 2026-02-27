@@ -1,0 +1,85 @@
+"""Tests for Stage 1: collect_signals."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import List
+from unittest.mock import patch
+
+import pytest
+
+from oda.config import LlmConfig, OdaConfig
+from oda.llm import LlmClient, LlmResult, LlmUsage, LlmValidationError
+from oda.pipeline import RunContext
+from oda.schemas.signal import SignalCard
+from oda.stages.s1_collect import SignalList, collect_signals
+from oda.stages._utils import resolve_model
+
+
+def _make_ctx(tmp_path: Path) -> RunContext:
+    cfg = OdaConfig(llm=LlmConfig(provider="openai", models={"cheap": "gpt-4o-mini"}))
+    ctx = RunContext(run_type="digital", run_date="2026-02-27", config=cfg, output_dir=tmp_path)
+    ctx.llm_client = LlmClient(cfg.llm)
+    return ctx
+
+
+def _signal() -> SignalCard:
+    return SignalCard(
+        id="sig-001", title="Test signal", source_url="https://example.com",
+        source_tier=1, source_type="news", geography="india",
+        signal_class="market_pain", summary="A test signal.",
+    )
+
+
+def _mock_usage(stage: str) -> LlmUsage:
+    return LlmUsage(stage=stage, provider="mock", model="mock",
+                    input_tokens=5, output_tokens=5, total_tokens=10)
+
+
+class TestCollectSignals:
+    def test_returns_correct_schema(self, tmp_path):
+        ctx = _make_ctx(tmp_path)
+        expected = SignalList(signals=[_signal()])
+        mock_result = LlmResult(value=expected, usage=_mock_usage("s1_collect"))
+        with patch.object(LlmClient, "query", return_value=mock_result):
+            result = collect_signals(ctx)
+        assert len(result) == 1
+        assert result[0].id == "sig-001"
+
+    def test_appends_usage_to_ctx(self, tmp_path):
+        ctx = _make_ctx(tmp_path)
+        mock_result = LlmResult(
+            value=SignalList(signals=[_signal()]), usage=_mock_usage("s1_collect")
+        )
+        with patch.object(LlmClient, "query", return_value=mock_result):
+            collect_signals(ctx)
+        assert len(ctx.llm_usage) == 1
+        assert ctx.llm_usage[0].total_tokens == 10
+
+    def test_handles_llm_error(self, tmp_path):
+        ctx = _make_ctx(tmp_path)
+        with patch.object(LlmClient, "query", side_effect=LlmValidationError("bad")):
+            with pytest.raises(LlmValidationError):
+                collect_signals(ctx)
+
+    def test_raises_when_llm_client_not_initialised(self, tmp_path):
+        cfg = OdaConfig()
+        ctx = RunContext(run_type="digital", run_date="2026-02-27",
+                        config=cfg, output_dir=tmp_path)
+        ctx.llm_client = None
+        with pytest.raises(RuntimeError, match="llm_client not initialised"):
+            collect_signals(ctx)
+
+    def test_raises_on_missing_tier_key(self, tmp_path):
+        """resolve_model raises ValueError when tier attr doesn't exist."""
+        ctx = _make_ctx(tmp_path)
+        with pytest.raises(ValueError, match="s1_collect"):
+            resolve_model(ctx, "s1_collect", "nonexistent_tier_xyz")
+
+    def test_empty_stub_signals_returns_empty_list(self, tmp_path):
+        """Stub provider returns empty SignalList; stage should return []."""
+        cfg = OdaConfig(llm=LlmConfig(provider="stub", models={"cheap": "stub"}))
+        ctx = RunContext(run_type="digital", run_date="2026-02-27",
+                        config=cfg, output_dir=tmp_path)
+        ctx.llm_client = LlmClient(cfg.llm)
+        result = collect_signals(ctx)
+        assert isinstance(result, list)

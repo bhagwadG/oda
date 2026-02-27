@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field
@@ -155,6 +155,26 @@ class CorroborationConfig(BaseModel):
     max_bonus_per_link: int = 15
 
 
+class LlmProviderConfig(BaseModel):
+    """Provider-specific settings. API keys must be read from env vars at call time."""
+    api_key_env_var: str = ""
+    base_url: str = ""
+
+
+class LlmConfig(BaseModel):
+    provider: Literal["openai", "anthropic", "stub"] = "stub"
+    openai: Optional[LlmProviderConfig] = None
+    anthropic: Optional[LlmProviderConfig] = None
+    # Tier → provider model ID.  Must use Field(default_factory=…) — not a bare {}
+    # default — so OdaConfig() instantiates cleanly without a YAML file.
+    models: Dict[str, str] = Field(default_factory=lambda: {
+        "cheap": "stub",
+        "medium": "stub",
+        "best": "stub",
+    })
+    max_retries: int = 3
+
+
 class OdaConfig(BaseModel):
     app: AppConfig = Field(default_factory=AppConfig)
     run: RunConfig = Field(default_factory=RunConfig)
@@ -168,6 +188,7 @@ class OdaConfig(BaseModel):
     source_quality_scoring: SqsConfig = Field(default_factory=SqsConfig)
     reference_traversal: ReferenceTraversalConfig = Field(default_factory=ReferenceTraversalConfig)
     corroboration: CorroborationConfig = Field(default_factory=CorroborationConfig)
+    llm: LlmConfig = Field(default_factory=LlmConfig)
     avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
 
 

@@ -3,3 +3,6 @@ pyyaml>=6.0
 pydantic>=2.0
 pytest>=7.0
 pytest-cov>=4.0
+# LLM provider SDKs (optional — only needed when provider != stub)
+openai>=1.0
+instructor>=0.4

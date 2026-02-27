@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class IcRubricScores(BaseModel):
@@ -31,10 +31,15 @@ class IcRubricScores(BaseModel):
 class IcScoreResult(BaseModel):
     candidate_id: str
     rubric: IcRubricScores
-    total_score: int
+    total_score: int = 0  # auto-computed by validator; default=0 so instructor omits it from required fields
     max_score: int = 40
     ship_threshold: int = 30
     verdict: Literal["SHIP", "HOLD", "KILL"]
     verdict_reason: str = ""
     auto_kill_triggered: bool = False
     auto_kill_reason: str = ""
+
+    @model_validator(mode="after")
+    def _compute_total(self) -> "IcScoreResult":
+        self.total_score = self.rubric.total
+        return self

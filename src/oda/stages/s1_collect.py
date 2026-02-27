@@ -1,45 +1,47 @@
+"""Stage 1: Collect signals via LLM."""
 from __future__ import annotations
 
+import json
+from typing import TYPE_CHECKING, List
+
+from pydantic import BaseModel
+
 from oda.schemas.signal import SignalCard
+from oda.stages._utils import get_client, load_prompt, resolve_model
+
+if TYPE_CHECKING:
+    from oda.pipeline import RunContext  # pragma: no cover
+
+_STAGE = "s1_collect"
+_TIER_ATTR = "scout"
 
 
-def collect_signals(ctx: "RunContext") -> list[SignalCard]:  # noqa: F821
-    """Stage 1: Collect signals from sources. Returns stub signal cards."""
-    return [
-        SignalCard(
-            id="sig-001",
-            title="AI agents enabling autonomous B2B workflow automation",
-            source_url="https://news.ycombinator.com/",
-            source_tier=1,
-            source_type="forum",
-            geography="global",
-            signal_class="capability_shift",
-            summary="Multi-agent orchestration frameworks now stable enough for production B2B workflows.",
-            tags=["ai_agents", "automation", "b2b"],
-            published_date="2026-02-25",
-        ),
-        SignalCard(
-            id="sig-002",
-            title="India SME sector digitization gap — invoicing and compliance",
-            source_url="https://entrackr.com/",
-            source_tier=3,
-            source_type="news",
-            geography="india",
-            signal_class="market_pain",
-            summary="80%+ of Indian SMEs still use manual invoicing; GST compliance overhead ~40h/month.",
-            tags=["india", "sme", "compliance", "fintech"],
-            published_date="2026-02-20",
-        ),
-        SignalCard(
-            id="sig-003",
-            title="Physical cold-chain logistics gap in Tier-2/3 Indian cities",
-            source_url="https://www.ibef.org/industry",
-            source_tier=3,
-            source_type="research",
-            geography="india",
-            signal_class="market_pain",
-            summary="Cold-chain penetration in Tier-2/3 cities remains under 15%; post-harvest losses ~$14B/year.",
-            tags=["india", "logistics", "cold_chain", "physical"],
-            published_date="2026-02-15",
-        ),
-    ]
+class SignalList(BaseModel):
+    signals: List[SignalCard]
+
+
+def collect_signals(ctx: "RunContext") -> List[SignalCard]:
+    """Stage 1: Collect signals from sources.
+
+    Asks the LLM (with the system prompt from prompts/s1_collect_signals.md) to
+    return a list of SignalCard objects for the given run_type and run_date.
+    """
+    client = get_client(ctx, _STAGE)
+    model_name = resolve_model(ctx, _STAGE, _TIER_ATTR)
+    system = load_prompt("s1_collect_signals.md")
+    user = json.dumps({
+        "run_type": ctx.run_type,
+        "run_date": ctx.run_date,
+        "avoid_categories": ctx.config.avoid_categories,
+        "max_signal_cards": ctx.config.run.max_signal_cards_total,
+    }, indent=2)
+
+    result = client.query(
+        stage=_STAGE,
+        model_name=model_name,
+        system=system,
+        user=user,
+        response_model=SignalList,
+    )
+    ctx.llm_usage.append(result.usage)
+    return result.value.signals or []

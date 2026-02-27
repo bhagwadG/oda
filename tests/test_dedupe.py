@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
 
 from oda.cli import cli
 from oda.config import AppConfig, OdaConfig
+from oda.llm import LlmClient
+from tests.helpers import cli_mock_query
 from oda.pipeline import RunContext
 from oda.schemas.candidate import Candidate
 from oda.schemas.scoring import IcRubricScores, IcScoreResult
@@ -184,42 +187,43 @@ def test_dedupe_wiring_via_cli() -> None:
     """
     ledger_path = Path("ledger/ledger.jsonl")
 
-    # Step 1 — run CLI once to confirm baseline works
-    runner = CliRunner()
-    r1 = runner.invoke(
-        cli,
-        ["run", "--type", "digital", "--config", "config/oda_config.yaml"],
-        catch_exceptions=False,
-    )
-    assert r1.exit_code == 0
+    with patch.object(LlmClient, "query", side_effect=cli_mock_query):
+        # Step 1 — run CLI once to confirm baseline works
+        runner = CliRunner()
+        r1 = runner.invoke(
+            cli,
+            ["run", "--type", "digital", "--config", "config/oda_config.yaml"],
+            catch_exceptions=False,
+        )
+        assert r1.exit_code == 0
 
-    # Step 2 — inject a synthetic SHIP+novel entry for the stub candidate slug
-    # (necessary because the skeleton IC scorer always returns HOLD, so real
-    # runs never write a SHIP entry; R2 only dedupes against SHIP+novel entries)
-    seed_entry = {
-        "run_id": "2026-01-01_digital_gst-copilot-india",
-        "run_date": "2026-01-01",
-        "run_type": "digital",
-        "candidate_id": "cand-001",
-        "candidate_title": "AI-Powered GST Compliance Co-pilot for Indian SMEs",
-        "candidate_slug": "gst-copilot-india",   # matches stub digital candidate
-        "ic_verdict": "SHIP",
-        "ic_score": 32,
-        "dedupe_status": "novel",
-        "output_dir": "outputs/2026-01-01_digital_gst-copilot-india",
-        "warnings": [],
-    }
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    with ledger_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(seed_entry) + "\n")
+        # Step 2 — inject a synthetic SHIP+novel entry for the stub candidate slug
+        # (necessary because the skeleton IC scorer always returns HOLD, so real
+        # runs never write a SHIP entry; R2 only dedupes against SHIP+novel entries)
+        seed_entry = {
+            "run_id": "2026-01-01_digital_gst-copilot-india",
+            "run_date": "2026-01-01",
+            "run_type": "digital",
+            "candidate_id": "cand-001",
+            "candidate_title": "AI-Powered GST Compliance Co-pilot for Indian SMEs",
+            "candidate_slug": "gst-copilot-india",   # matches stub digital candidate
+            "ic_verdict": "SHIP",
+            "ic_score": 32,
+            "dedupe_status": "novel",
+            "output_dir": "outputs/2026-01-01_digital_gst-copilot-india",
+            "warnings": [],
+        }
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with ledger_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(seed_entry) + "\n")
 
-    # Step 3 — run CLI again with the same type
-    r2 = runner.invoke(
-        cli,
-        ["run", "--type", "digital", "--config", "config/oda_config.yaml"],
-        catch_exceptions=False,
-    )
-    assert r2.exit_code == 0
+        # Step 3 — run CLI again with the same type
+        r2 = runner.invoke(
+            cli,
+            ["run", "--type", "digital", "--config", "config/oda_config.yaml"],
+            catch_exceptions=False,
+        )
+        assert r2.exit_code == 0
 
     # Parse output dir from CLI stdout
     out_dir = None

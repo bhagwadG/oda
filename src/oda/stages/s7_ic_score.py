@@ -1,9 +1,20 @@
+"""Stage 7: IC scoring via LLM."""
 from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
 
 from oda.schemas.candidate import Candidate
 from oda.schemas.evidence import EvidencePack
-from oda.schemas.scoring import IcRubricScores, IcScoreResult
+from oda.schemas.scoring import IcScoreResult
+from oda.stages._utils import get_client, load_prompt, resolve_model
 from oda.stages.s6_narrate import NarrativeArtifacts
+
+if TYPE_CHECKING:
+    from oda.pipeline import RunContext  # pragma: no cover
+
+_STAGE = "s7_ic_score"
+_TIER_ATTR = "scoring"
 
 
 def ic_score(
@@ -12,37 +23,38 @@ def ic_score(
     candidate: Candidate,
     ctx: "RunContext",  # noqa: F821
 ) -> IcScoreResult:
-    """Stage 7: IC scoring rubric. Skeleton returns all 3s → total 24 → HOLD."""
-    rubric = IcRubricScores(
-        why_now_strength=3,
-        buyer_budget_clarity=3,
-        speed_to_validation=3,
-        speed_to_mvp=3,
-        moat_path=3,
-        unit_economics_potential=3,
-        competition_intensity_or_wedge=3,
-        execution_fit=3,
-    )
+    """Stage 7: IC scoring rubric — LLM rates candidate on 8 dimensions (0–5 each)."""
+    client = get_client(ctx, _STAGE)
+    model_name = resolve_model(ctx, _STAGE, _TIER_ATTR)
+    system = load_prompt("s7_ic_score.md")
+    user = json.dumps({
+        "candidate_id": candidate.id,
+        "candidate_title": candidate.title,
+        "exec_brief": narrative.exec_brief,
+        "economics": narrative.economics,
+        "evidence_link_count": len(pack.links),
+        "sqs_gate_passed": pack.sqs_gate_passed,
+        "ship_threshold": ctx.config.quality_gates.ic_scoring.ship_threshold,
+        "max_score": ctx.config.quality_gates.ic_scoring.max_score,
+    }, indent=2)
 
-    total = rubric.total
+    result = client.query(
+        stage=_STAGE,
+        model_name=model_name,
+        system=system,
+        user=user,
+        response_model=IcScoreResult,
+    )
+    ctx.llm_usage.append(result.usage)
+    score = result.value
+
+    # Derive verdict from threshold (overrides any LLM verdict since total is validated)
     ship_threshold = ctx.config.quality_gates.ic_scoring.ship_threshold
-
-    if total >= ship_threshold:
-        verdict = "SHIP"
-    elif total >= ship_threshold - 8:
-        verdict = "HOLD"
+    if score.total_score >= ship_threshold:
+        score.verdict = "SHIP"
+    elif score.total_score >= ship_threshold - 8:
+        score.verdict = "HOLD"
     else:
-        verdict = "KILL"
+        score.verdict = "KILL"
 
-    return IcScoreResult(
-        candidate_id=candidate.id,
-        rubric=rubric,
-        total_score=total,
-        max_score=40,
-        ship_threshold=ship_threshold,
-        verdict=verdict,
-        verdict_reason=(
-            f"Skeleton stub: all dimensions scored 3/5. Total {total}/40. "
-            f"Threshold for SHIP is {ship_threshold}."
-        ),
-    )
+    return score

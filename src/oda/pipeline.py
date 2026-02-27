@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, List, Literal, Optional
 
 from oda.config import OdaConfig
+from oda.llm import LlmClient, LlmUsage
 from oda.schemas.candidate import Candidate
 from oda.schemas.evidence import EvidencePack
 from oda.schemas.meta import (
@@ -40,6 +41,9 @@ class RunContext:
     config: OdaConfig
     output_dir: Path
     slug: str = "pending"  # base slug (no collision suffix); overwritten after Stage 4
+    # Initialised by run_pipeline() before Stage 1.  Keep Optional to avoid import cycles.
+    llm_client: Optional[LlmClient] = None
+    llm_usage: List[LlmUsage] = field(default_factory=list)  # appended by stage functions
 
     @property
     def run_id(self) -> str:
@@ -64,6 +68,9 @@ class PipelineResult:
 
 def run_pipeline(ctx: RunContext) -> PipelineResult:
     result = PipelineResult(ctx=ctx)
+
+    # Initialise shared LLM client once before Stage 1
+    ctx.llm_client = LlmClient(ctx.config.llm)
 
     log.info("[s1] Collecting signals...")
     result.signals = collect_signals(ctx)
@@ -176,6 +183,24 @@ def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJs
             final_decision=score.verdict if dedupe.status == "novel" else "KILL",
         )
 
+    # Aggregate per-stage LLM usage from ctx.llm_usage
+    llm_calls_by_stage: dict[str, int] = {}
+    tokens_by_stage: dict[str, int] = {}
+    for entry in ctx.llm_usage:
+        llm_calls_by_stage[entry.stage] = llm_calls_by_stage.get(entry.stage, 0) + 1
+        tokens_by_stage[entry.stage] = tokens_by_stage.get(entry.stage, 0) + entry.total_tokens
+
+    budget_stats = BudgetStats(
+        tokens_used_by_stage=tokens_by_stage,
+        llm_calls_by_stage=llm_calls_by_stage,
+    )
+
+    # "Skeleton run" warning only applies when using the stub provider
+    using_stub = ctx.config.llm.provider == "stub"
+    warnings: list[str] = []
+    if using_stub:
+        warnings.append("Skeleton run: stub LLM provider — no real LLM calls performed.")
+
     return MetaJson(
         run_id=ctx.run_id,
         run_date=ctx.run_date,
@@ -188,10 +213,10 @@ def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJs
         pipeline_results=pipeline_results,
         evidence_digest=evidence_stats,
         cache_and_fetch_stats=cache_stats,
-        budget_and_cost=BudgetStats(),
+        budget_and_cost=budget_stats,
         quality_gates=quality_gates,
         pdf_and_email=PdfEmailStats(pdf_generated=False, email_sent=False),
         killed_candidates=result.killed_candidates,
-        warnings=["Skeleton run: no real LLM calls or web fetches performed."] if not halted else [],
+        warnings=warnings,
         errors=[],
     )

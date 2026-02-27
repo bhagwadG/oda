@@ -3,11 +3,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
 
 from oda.cli import cli
+from oda.llm import LlmClient
+from oda.schemas.meta import KilledCandidate
+
+from tests.helpers import cli_mock_query
+
+
+@pytest.fixture(autouse=True)
+def _mock_llm_for_cli_tests():
+    """Patch LlmClient.query in all CLI tests so the pipeline runs end-to-end."""
+    with patch.object(LlmClient, "query", side_effect=cli_mock_query):
+        yield
 
 
 REQUIRED_FILES = [

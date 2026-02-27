@@ -18,6 +18,10 @@ dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
 ]
+llm = [
+    "openai>=1.0",
+    "instructor>=0.4",
+]
 
 [project.scripts]
 oda = "oda.cli:cli"

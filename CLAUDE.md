@@ -34,19 +34,35 @@ Key additions:
 - `src/oda/config.py` — added `ReferenceTraversalConfig` (enabled, max_depth, max_follow_links_per_document, require_feasibility_pass, min_rvs_to_follow) + `CorroborationConfig` (enabled, min_keyword_overlap, bonus_per_hit, max_bonus_per_link)
 - `src/oda/schemas/candidate.py` — added `status: Literal["active","killed"] = "active"` and `kill_reason: str = ""`
 
+### Feature 05 — Real LLM Calls + Model Routing (DONE)
+Stages 1–4, 6–7 now call a real (provider-neutral) LLM client. Stub provider retained for offline/test use. Token usage tracked per-stage in `meta.json`.
+
+Key additions:
+- `src/oda/llm.py` — `LlmClient` (provider-neutral; supports `openai`, `anthropic`, `stub`); `LlmUsage`, `LlmResult` (Generic[T]), `LlmValidationError`; retry loop with validation-error feedback; `_stub_instance` for offline use
+- `src/oda/stages/_utils.py` — `load_prompt(filename)`, `resolve_model(ctx, stage, tier_attr)`, `get_client(ctx, stage)` shared helpers
+- `src/oda/config.py` — added `LlmProviderConfig`, `LlmConfig` (provider, openai, anthropic, models, max_retries); `OdaConfig.llm: LlmConfig`
+- `config/oda_config.yaml` — added `llm:` block (provider: stub; model tier mapping)
+- `src/oda/schemas/scoring.py` — `IcScoreResult.total_score: int = 0` default + `@model_validator` auto-computes from rubric
+- `src/oda/stages/s1_collect.py`, `s2_filter.py`, `s3_synthesize.py`, `s4_feasibility.py`, `s6_narrate.py`, `s7_ic_score.py` — all rewritten with real LLM calls; `NarrativeArtifacts` migrated to Pydantic `BaseModel`
+- `prompts/s1–s4, s6, s7.md` — real system instructions replacing TODO placeholders
+- `src/oda/pipeline.py` — `RunContext.llm_client` + `llm_usage`; `_build_meta` populates `BudgetStats`; "Skeleton run" warning gated on `provider == "stub"`
+- `tests/conftest.py` — autouse `_no_live_llm` fixture blocks `LlmClient._call_provider_api` globally
+- `tests/helpers.py` — shared `cli_mock_query` / `cli_candidate` / etc. for CLI integration tests
+- `tests/test_llm.py`, `test_s1_collect.py` – `test_s7_ic_score.py`, `test_pipeline.py` — new test files (62 new tests)
+
 **What exists (cumulative):**
 - `pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`
-- `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`
-- `src/oda/schemas/` — `signal.py`, `candidate.py` (+ status/kill_reason), `evidence.py`, `scoring.py`, `meta.py`
-- `src/oda/stages/` — `s1_collect` through `s6_narrate`, `s7_ic_score` (stub); `s5_evidence` (real, full 04A+04B); `s8_dedupe` (real ledger-backed)
-- `prompts/` — 8 placeholder `.md` files
-- `tests/` — 114 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`)
-- `tests/conftest.py` — autouse HTTP block
+- `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`, `llm.py`
+- `src/oda/schemas/` — `signal.py`, `candidate.py` (+ status/kill_reason), `evidence.py`, `scoring.py` (+ total_score validator), `meta.py`
+- `src/oda/stages/` — `_utils.py` (shared helpers); `s1_collect` through `s7_ic_score` (all real LLM calls); `s5_evidence` (real, full 04A+04B); `s8_dedupe` (real ledger-backed)
+- `prompts/` — 8 real-instruction `.md` files (s1–s4, s6, s7 have system prompts; s5, s8 are stubs)
+- `tests/` — 176 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`, `test_llm`, `test_s1_collect` – `test_s7_ic_score`, `test_pipeline`)
+- `tests/conftest.py` — autouse HTTP block + LLM block
+- `tests/helpers.py` — shared CLI mock helpers
 - `infra/docker/Dockerfile`
 - `config/oda_config.yaml`, `config/mcp_allowlist.yaml`
 
 **What is NOT yet implemented:**
-- Real LLM calls (stages 1–4, 6–7 return hardcoded stub data)
 - MCP connectors
 - PDF generation
 - AWS deployment (ECR/ECS/EventBridge/S3/SES)
@@ -61,16 +77,7 @@ Key additions:
 
 ## 0B) Post-Feature Update Protocol (Automatic)
 
-After every feature is confirmed complete — without waiting to be asked — Claude must:
-
-1. Run `python3 -m pytest tests/ -q` and record the real passing count.
-2. Read all new/modified source files to verify what actually changed.
-3. Update **CLAUDE.md Section 0**: add the new `### Feature NN — <Name> (DONE)` entry; update cumulative file list and test count; remove newly-completed items from "What is NOT yet implemented".
-4. Update **CLAUDE.md Section 0A**: add implementer-reference contracts for the feature's new public API.
-5. Update **CLAUDE.md Section 10**: mark TODO tests ✅; add new test entries.
-6. Update **MEMORY.md** (`/Users/arunshyam/.claude/projects/-Users-arunshyam-arun-projects-oda/memory/MEMORY.md`): update status, add key design decisions, remove stale entries.
-
-Rules: test count must come from a real run; do not summarise files you haven't read; keep bullets concise.
+After every feature is confirmed complete, Claude must automatically invoke the `feature-done` skill (`.claude/commands/feature-done.md`) — without waiting to be asked.
 
 ---
 
@@ -94,7 +101,9 @@ s8: dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
   - `slug` = base slug (no collision suffix); bootstrapped as `"pending"` in `cli.py`, overwritten after Stage 4
   - `output_dir` = final unique path (may include `-2` suffix); also overwritten after Stage 4
   - `run_id` property returns `output_dir.name` — always matches the folder basename exactly
-- `NarrativeArtifacts` — dataclass in `s6_narrate.py`; fields match the 7 output `.md` files
+  - `llm_client: Optional[LlmClient] = None` — set by `run_pipeline()` before Stage 1; stages use `get_client(ctx, stage)` from `_utils.py`
+  - `llm_usage: list[LlmUsage]` — each stage appends its `result.usage`; aggregated by `_build_meta` into `BudgetStats`
+- `NarrativeArtifacts` — **Pydantic BaseModel** in `s6_narrate.py` (converted from dataclass in Feature 05); all 7 fields default to `""`
 - `DedupeResult` — dataclass in `s8_dedupe.py`; fields: `status`, `matched_ledger_id`, `similarity_score`
   - Dedupe compares against `SHIP+novel` ledger entries only (R2); corrupt lines skipped with warning
   - Slug exact match checked first; then `difflib.SequenceMatcher` fuzzy title match
@@ -133,6 +142,28 @@ s8: dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
 - **Traversal ordering**: breadth-first — all depth-1 links fetched first, then a second pass for depth-2 refs using balanced round-robin across parent docs
 - **`require_feasibility_pass`**: parsed from config; checks `candidate.status == "active"` and `candidate.kill_reason == ""`; guard is effectively a no-op in normal pipeline
 - `Candidate.status: Literal["active","killed"] = "active"` and `Candidate.kill_reason: str = ""` — added in 04B with safe defaults; no existing code breaks
+
+### LLM client + model routing (Feature 05)
+- `LlmClient(config: LlmConfig)` — in `src/oda/llm.py`; `query(*, stage, model_name, system, user, response_model) -> LlmResult[T]`
+  - `provider="stub"`: returns `_stub_instance(response_model)` + `LlmUsage(total_tokens=0)`; no network call
+  - `provider="openai"/"anthropic"`: calls `_call_provider_api()` (the seam mocked in tests); retries up to `config.max_retries` on `ValidationError`; feeds error back to model on retry
+  - Raises `LlmValidationError` after all retries exhausted
+- `LlmUsage(BaseModel)` — fields: `stage`, `provider`, `model`, `input_tokens`, `output_tokens`, `total_tokens`
+- `LlmResult(Generic[T])` — plain `@dataclass`; fields: `value: T`, `usage: LlmUsage`
+- `LlmValidationError` — raised when max retries exhausted
+- `_stub_instance(response_model)` — builds minimal valid instance via `model_construct()` with zero-value defaults; handles `list→[]`, `dict→{}`, `Literal→first_value`, nested `BaseModel` recursively
+- `_schema_hint(response_model)` — appended to system prompt for real providers; injects `model_json_schema()` as raw JSON instruction
+- Shared stage helpers (`src/oda/stages/_utils.py`):
+  - `load_prompt(filename)` — reads from `prompts/` dir at repo root; warns + returns `""` if missing
+  - `resolve_model(ctx, stage, tier_attr)` — looks up `ctx.config.models.<tier_attr>` then `ctx.config.llm.models[tier]`; raises `ValueError` with actionable message on missing key
+  - `get_client(ctx, stage)` — returns `ctx.llm_client`; raises `RuntimeError` if `None`
+- `LlmConfig` — fields: `provider: Literal["openai","anthropic","stub"] = "stub"`, `openai/anthropic: Optional[LlmProviderConfig]`, `models: dict[str,str] = Field(default_factory=dict)`, `max_retries: int = 3`
+- `LlmProviderConfig` — fields: `api_key_env_var: str = ""`, `base_url: str = ""`; API key read from env at call time
+- `OdaConfig.llm: LlmConfig = Field(default_factory=LlmConfig)`
+- Stage→tier-key mapping: s1→`scout`, s2→`filter`, s3→`synthesis`, s4→`synthesis`, s6→`narration`, s7→`scoring`
+- Stage name strings (stored in `LlmUsage.stage`): `s1_collect`, `s2_filter`, `s3_synthesize`, `s4_feasibility`, `s6_narrate`, `s7_ic_score`
+- `IcScoreResult.total_score: int = 0` + `@model_validator(mode="after")` auto-computes from `rubric.total`; default `0` ensures instructor omits it from required fields
+- `conftest.py` `_no_live_llm` fixture: autouse, patches `LlmClient._call_provider_api → RuntimeError`; stub provider unaffected (never calls `_call_provider_api`)
 
 ### Python 3.9 constraints
 - **No backslashes inside f-string expressions** — extract to a variable first
@@ -336,6 +367,12 @@ At minimum:
 - corroboration bonus tests ✅ (Feature 04B — cross-domain bonus awarded; same-domain no bonus)
 - traversal depth + per-doc cap tests ✅ (Feature 04B — `test_reference_traversal_respects_depth_and_per_doc_cap`)
 - outlinks persistence on cache hit ✅ (Feature 04B — R0 add-on assertion in traversal test)
+- LlmClient stub provider tests ✅ (Feature 05 — `test_llm.py`: stub never calls `_call_provider_api`)
+- LlmClient retry + validation-error feedback tests ✅ (Feature 05 — `test_llm.py`: real provider retry loop)
+- per-stage LLM call tests ✅ (Feature 05 — `test_s1_collect.py` – `test_s7_ic_score.py`: usage appended, schema valid)
+- pipeline budget stats populated ✅ (Feature 05 — `test_pipeline.py`: `test_budget_stats_populated`)
+- no skeleton warning with real provider ✅ (Feature 05 — `test_pipeline.py`: `test_no_skeleton_warning_with_real_provider`)
+- skeleton warning present with stub ✅ (Feature 05 — `test_pipeline.py`: `test_skeleton_warning_present_with_stub`)
 
 Command expectations:
 - `python3 -m oda run --type digital`

@@ -1,37 +1,40 @@
-# Stage: narrate_outputs
+# System Instructions — Stage 6: Narrate Outputs
 
-## Purpose
-Write all narrative markdown artifacts from the candidate + evidence pack.
-Use the best available LLM. Only run for the top candidate.
+You are a senior analyst writing a structured opportunity report. Using the candidate
+information and evidence links provided, produce all 7 markdown sections of the
+ODA report.
 
-## Inputs
-- `Candidate` (feasibility-passed)
-- `EvidencePack` (with 8–12 evidence links)
-- Run context
+## Your output
+Return a JSON object with these exact keys (each value is a markdown string):
+- `exec_brief` — see required headings below
+- `evidence` — see required headings below
+- `economics` — see required headings below
+- `competitors` — see required headings below
+- `mvp_prd` — see required headings below
+- `validation_plan` — see required headings below
+- `killed` — see required headings below
 
-## Outputs
-- `NarrativeArtifacts` with text for each required markdown file:
-  - exec_brief.md
-  - evidence.md
-  - economics.md
-  - competitors.md
-  - mvp_prd.md
-  - validation_plan.md
-  - killed.md
+## Required headings (must be present exactly as written)
 
-## Required headings (template presence test)
-- exec_brief.md: # Executive Brief, ## The Opportunity, ## Why Now, ## Why India-First, ## Tailwinds & Headwinds
-- evidence.md: # Evidence Pack, ## Evidence Links, ## Source Quality Notes
-- economics.md: # Economics, ## Revenue Model, ## Unit Economics, ## Budget
-- competitors.md: # Competitors, ## Competitive Landscape, ## Wedge
-- mvp_prd.md: # MVP PRD, ## Problem, ## Solution, ## MVP Scope, ## Non-Goals
-- validation_plan.md: # Validation Plan, ## 7-Day Plan, ## Success Signals
-- killed.md: # Kill Log
+**exec_brief**: `# Executive Brief`, `## The Opportunity`, `## Why Now`, `## Why India-First`, `## Tailwinds & Headwinds`
+
+**evidence**: `# Evidence Pack`, `## Evidence Links`, `## Source Quality Notes`
+
+**economics**: `# Economics`, `## Revenue Model`, `## Unit Economics`, `## Budget`
+
+**competitors**: `# Competitors`, `## Competitive Landscape`, `## Wedge`
+
+**mvp_prd**: `# MVP PRD`, `## Problem`, `## Solution`, `## MVP Scope`, `## Non-Goals`
+
+**validation_plan**: `# Validation Plan`, `## 7-Day Plan`, `## Success Signals`
+
+**killed**: `# Kill Log`
 
 ## Style rules
-- India-first framing in exec brief
-- Evidence bullets include tier, source_type, SQS, gist, why_it_matters
-- Kill log: 1–3 lines per killed candidate
+- India-first framing in exec brief. Quantify the India market size.
+- Evidence section: include a markdown table with columns Title, Tier, Type, SQS, Gist.
+- Economics: include CAC, LTV, LTV/CAC estimates and validation budget.
+- Competitors: table with Competitor, Strengths, Weaknesses columns.
+- Kill log: 1–3 lines per killed candidate (kill_reason only, no speculation).
+- Do not fabricate data. If a number is unknown, write “not yet validated”.
 
-## TODO: implement prompt
-Replace this file with real LLM prompt templates for each output section.

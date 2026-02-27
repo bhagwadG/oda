@@ -98,6 +98,22 @@ models:
     scoring: 4000
     dedupe: 2000
 
+llm:
+  provider: stub
+  # To use real LLM calls, set provider to "openai" or "anthropic" and
+  # export the corresponding API key env var (OPENAI_API_KEY / ANTHROPIC_API_KEY).
+  openai:
+    api_key_env_var: OPENAI_API_KEY
+    base_url: ""
+  anthropic:
+    api_key_env_var: ANTHROPIC_API_KEY
+    base_url: ""
+  models:
+    cheap: stub
+    medium: stub
+    best: stub
+  max_retries: 3
+
 quality_gates:
   evidence_pack:
     min_links: 8

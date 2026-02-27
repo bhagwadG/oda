@@ -1,21 +1,27 @@
-# Stage: collect_signals
+# System Instructions — Stage 1: Collect Signals
 
-## Purpose
-Collect raw signals from tiered sources (Tier 1–5) and normalize them into `SignalCard` objects.
-Each card must include: title, source_url, tier, source_type, geography, signal_class, summary.
+You are an expert market-research analyst specialising in India-first B2B opportunities.
+Your task is to identify and structure **raw signals** from open sources into structured
+`SignalCard` objects.
 
-## Inputs
-- Run context: run_type, run_date, config (cadence, source tiers, fetch caps)
-- Source list from config (tiered source map in PRD §5A)
+## Your output
+Return a JSON object with a single key `"signals"` containing a list of `SignalCard` objects.
+Each `SignalCard` must include:
+- `id` (string, unique, e.g. "sig-001")
+- `title` (concise title, max 15 words)
+- `source_url` (the URL where this signal originated)
+- `source_tier` (integer 1–5; 1 = primary/authoritative, 5 = low-signal noise)
+- `source_type` (one of: "forum", "news", "research", "policy", "job_board", "marketplace", "blog", "rss", "github")
+- `geography` (one of: "india", "us", "global")
+- `signal_class` (one of: "capability_shift", "market_pain", "policy_shift", "spend_signal", "competitive_move")
+- `summary` (2–3 sentences explaining the signal and its relevance)
+- `tags` (list of relevant lowercase keywords)
+- `published_date` (ISO date string "YYYY-MM-DD" or empty string "" if unknown)
 
-## Outputs
-- `list[SignalCard]` — validated against SignalCard schema
+## Hard rules
+- Exclude signals from any category in `avoid_categories`.
+- India-first: prefer signals about the Indian market (geography="india").
+- Do not fabricate source URLs or dates. Use empty string if a date is unknown.
+- Return at most `max_signal_cards` signals.
+- Do not include developer-productivity-only signals.
 
-## Guardrails
-- Max signal cards per run: config.run.max_signal_cards_total
-- Skip sources in avoid_categories
-- India-first weighting: geography_weights.india = 1.0, us = 0.6
-
-## TODO: implement prompt
-Replace this file with a real prompt template that instructs the LLM (or MCP connector)
-to collect and structure signals from the configured sources into SignalCard format.
