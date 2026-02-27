@@ -14,23 +14,34 @@ Output folders and `run_id` now use a real slug derived from the shipped candida
 ### Feature 03 — Real Dedupe vs Ledger (DONE)
 Stage 8 now performs real deduplication against prior `SHIP+novel` ledger entries. Exact slug match returns `duplicate`; fuzzy title match (difflib, thresholds 0.88/0.95) returns `near_duplicate`/`duplicate`. Non-novel results force `final_decision=KILL` in `meta.json`.
 
+### Feature 04A — Evidence Digest: Safe Fetch + Source Cache + SQS Gate (DONE)
+Stage 5 now performs real HTTP fetching with a SQLite canonical source store, TTL-based caching, deterministic SQS scoring, and evidence-pack gate enforcement.
+
+Key additions:
+- `src/oda/source_store.py` — `canonicalize_url()` + `SourceStore` (SQLite; upsert + TTL `is_fresh`)
+- `src/oda/fetch.py` — `SafeFetcher` (jitter, exponential backoff on 429/403, robots.txt cap-counted, conditional GET, paywall detection); `extract_text_and_title()` + `extract_links()` via `html.parser`
+- `src/oda/stages/s5_evidence.py` — replaced stub; seed URLs keyed by `run_type` + `geography`; Jaccard pre-fetch ranking; deterministic SQS scorer (authority+primariness+recency+specificity, corroboration=0 in 04A); `check_sqs_gate()`
+- `src/oda/config.py` — extended `FetchingConfig` (backoff, cooldown, robots, paywall, conditional_get); added `CacheTtlsConfig`, `CacheConfig`, `SqsConfig`
+- `tests/conftest.py` — autouse `_no_live_http` fixture patches `SafeFetcher.fetch → None` globally
+- `tests/test_source_store.py` + `tests/test_fetch.py` + `tests/test_s5_evidence.py` — new test files
+
 **What exists (cumulative):**
 - `pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`
-- `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`
+- `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`, `source_store.py`, `fetch.py`
 - `src/oda/schemas/` — `signal.py`, `candidate.py`, `evidence.py`, `scoring.py`, `meta.py`
-- `src/oda/stages/` — `s1_collect` through `s7_ic_score` (stub); `s8_dedupe` (real ledger-backed)
+- `src/oda/stages/` — `s1_collect` through `s6_narrate`, `s7_ic_score` (stub); `s5_evidence` (real); `s8_dedupe` (real ledger-backed)
 - `prompts/` — 8 placeholder `.md` files
-- `tests/` — 39 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`)
+- `tests/` — 101 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`, `test_source_store`, `test_fetch`, `test_s5_evidence`)
+- `tests/conftest.py` — autouse HTTP block
 - `infra/docker/Dockerfile`
 - `config/oda_config.yaml`, `config/mcp_allowlist.yaml`
 
 **What is NOT yet implemented:**
-- Real LLM calls (stages 1–7 return hardcoded stub data)
-- Web fetching / canonical source store (SQLite)
+- Real LLM calls (stages 1–4, 6–7 return hardcoded stub data)
+- Reference traversal + corroboration (Feature 04B)
 - MCP connectors
 - PDF generation
 - AWS deployment (ECR/ECS/EventBridge/S3/SES)
-- SQS gate enforcement (always passes)
 
 ### Environment
 - Python: **3.9.6** (system `/usr/bin/python3`) — no newer Python available
@@ -76,6 +87,20 @@ s8: dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
 
 ### Output folder
 `outputs/YYYY-MM-DD_{type}_{slug}/` — slug derived from `Candidate.slug` (run through `slugify()`), falling back to `slugify(Candidate.title)`.
+
+### Source store + fetching (Feature 04A)
+- `SourceStore(path)` — auto-creates SQLite DB; `put(record)` upserts; `get(url)` returns dict or None; `is_fresh(url, ttl_seconds)` checks age
+- `canonicalize_url(url)` — lowercase scheme+host, strip fragment, strip tracking params (`utm_*`, `ref`, `fbclid`, etc.), sort remaining params, remove default ports
+- `SafeFetcher(config, store, url_opener=None, sleep_fn=None)` — injectable for tests; tracks `fetch_count`, `fetch_count_by_domain`
+  - Cache hit (TTL fresh) → returns `FetchResult(from_cache=True)` without HTTP
+  - Global cap reached → returns `None`
+  - robots.txt fetch counts against the global cap; cached per domain
+  - 429/403 → exponential backoff + domain cooldown; other errors → `None`
+- `_ttl_for(url, config)` — looks up domain in `_DOMAIN_TTL_KEY`; falls back to `config.cache.ttls.default`
+- `_domain_meta(url)` — returns `(tier, source_type)` from `_DOMAIN_META`; falls back to `(4, "blog")`
+- `compute_sqs(url, title, text, published_date)` — deterministic; corroboration = 0 in 04A
+- `check_sqs_gate(links, gate)` — enforces all 5 gate thresholds from `EvidencePackGateConfig`
+- `conftest.py` `_no_live_http` fixture: autouse, patches `SafeFetcher.fetch → None` for all tests; individual tests override with `patch.object`
 
 ### Python 3.9 constraints
 - **No backslashes inside f-string expressions** — extract to a variable first
@@ -271,8 +296,10 @@ At minimum:
 - ledger slug integrity ✅ (Feature 02)
 - dedupe unit tests ✅ (Feature 03 — `test_dedupe.py`: empty ledger, slug match, fuzzy match, HOLD/KILL ignored, corrupt lines, no match)
 - dedupe wiring integration test ✅ (Feature 03 — CLI → pipeline → meta.json → ledger)
-- SQS gate test (fails if thresholds not met) — TODO
-- safe-fetch caps test (simulated) — TODO
+- SQS gate test (fails if thresholds not met) ✅ (Feature 04A — `test_s5_evidence.py`: `TestCheckSqsGate`)
+- safe-fetch caps test (simulated) ✅ (Feature 04A — `test_fetch.py`)
+- canonicalize URL + TTL cache tests ✅ (Feature 04A — `test_source_store.py`)
+- Stage 5 offline + mocked-fetcher integration tests ✅ (Feature 04A — `test_s5_evidence.py`)
 
 Command expectations:
 - `python3 -m oda run --type digital`

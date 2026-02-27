@@ -94,6 +94,48 @@ class FetchingConfig(BaseModel):
     jitter_seconds_max: int = 12
     timeout_seconds: int = 20
     max_retries: int = 3
+    backoff_base_seconds: int = 3
+    domain_cooldown_seconds: int = 300
+    respect_robots_txt: bool = True
+    allow_paywalled_sources: bool = False
+    conditional_get: bool = True
+
+
+class CacheTtlsConfig(BaseModel):
+    hn_front_or_trending: int = 86400
+    github_trending: int = 86400
+    producthunt: int = 172800
+    job_boards: int = 259200
+    research_and_blogs: int = 2592000
+    policy_and_budget: int = 7776000
+    marketplaces_and_listings: int = 604800
+    robots_txt: int = 86400
+    default: int = 86400
+
+
+class CacheConfig(BaseModel):
+    ttls: CacheTtlsConfig = Field(default_factory=CacheTtlsConfig)
+    target_max_new_summarizations_ratio: float = 0.20
+
+
+class SqsWeightsConfig(BaseModel):
+    authority: int = 30
+    primariness: int = 20
+    recency_fit: int = 15
+    specificity: int = 15
+    corroboration: int = 20
+
+
+class SqsPenaltiesConfig(BaseModel):
+    promotional_without_substance: int = 15
+    repost_without_primary: int = 10
+    prediction_without_mechanism: int = 10
+    paywalled_unverifiable: int = 10
+
+
+class SqsConfig(BaseModel):
+    weights: SqsWeightsConfig = Field(default_factory=SqsWeightsConfig)
+    penalties: SqsPenaltiesConfig = Field(default_factory=SqsPenaltiesConfig)
 
 
 class OdaConfig(BaseModel):
@@ -105,6 +147,8 @@ class OdaConfig(BaseModel):
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     fetching: FetchingConfig = Field(default_factory=FetchingConfig)
+    cache: CacheConfig = Field(default_factory=CacheConfig)
+    source_quality_scoring: SqsConfig = Field(default_factory=SqsConfig)
     avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
 
 
