@@ -28,6 +28,7 @@ from oda.stages.s5_evidence import build_evidence_digest
 from oda.stages.s6_narrate import NarrativeArtifacts, narrate_outputs
 from oda.stages.s7_ic_score import ic_score
 from oda.stages.s8_dedupe import DedupeResult, dedupe_and_commit
+from oda.slug import slugify, unique_output_dir
 
 log = logging.getLogger(__name__)
 
@@ -38,11 +39,12 @@ class RunContext:
     run_date: str  # YYYY-MM-DD
     config: OdaConfig
     output_dir: Path
-    slug: str = "stub"
+    slug: str = "pending"  # base slug (no collision suffix); overwritten after Stage 4
 
     @property
     def run_id(self) -> str:
-        return f"{self.run_date}_{self.run_type}_{self.slug}"
+        # Always matches the output directory basename (includes any -2/-3 suffix)
+        return self.output_dir.name
 
 
 @dataclass
@@ -84,12 +86,20 @@ def run_pipeline(ctx: RunContext) -> PipelineResult:
         f"{len(result.killed_candidates)} killed"
     )
 
+    # Derive slug immediately after Stage 4 so all downstream stages and output
+    # paths use the real candidate slug rather than the "pending" placeholder.
+    outputs_base = Path(ctx.config.app.outputs_dir)
     if not result.feasible_candidates:
+        ctx.slug = "halted"
+        ctx.output_dir = unique_output_dir(outputs_base, ctx.run_date, ctx.run_type, "halted")
         log.warning("[s4] No feasible candidates — pipeline halted.")
         result.meta = _build_meta(ctx, result, halted=True)
         return result
 
     candidate = result.feasible_candidates[0]
+    ctx.slug = slugify(candidate.slug or candidate.title)
+    ctx.output_dir = unique_output_dir(outputs_base, ctx.run_date, ctx.run_type, ctx.slug)
+    log.info(f"[s4] slug={ctx.slug!r}  output_dir={ctx.output_dir}")
 
     log.info(f"[s5] Building evidence digest for: {candidate.title}")
     result.evidence_pack = build_evidence_digest(candidate, ctx)

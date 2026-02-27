@@ -84,34 +84,37 @@ def run_command(run_type: str | None, scheduled: bool, config_path: str | None) 
         log.info(f"Scheduled run detected: type={run_type}")
 
     run_date = date.today().isoformat()
-    slug = "stub"
 
-    output_dir = _make_output_dir(config, run_type, run_date, slug)
+    # Bootstrap context with a placeholder slug; pipeline.py overwrites
+    # ctx.slug and ctx.output_dir after Stage 4 selects the shipped candidate.
+    placeholder_dir = _make_output_dir(config, run_type, run_date, "pending")
 
     ctx = RunContext(
         run_type=run_type,  # type: ignore[arg-type]
         run_date=run_date,
         config=config,
-        output_dir=output_dir,
-        slug=slug,
+        output_dir=placeholder_dir,
+        slug="pending",
     )
 
-    log.info(f"Starting ODA run: id={ctx.run_id}")
+    log.info(f"Starting ODA run: type={run_type} date={run_date}")
     result = run_pipeline(ctx)
+    # ctx.slug and ctx.output_dir are now final (set by pipeline after Stage 4)
 
     out_path = write_run_outputs(result)
     click.echo(f"Run complete. Outputs: {out_path}")
 
-    # Append ledger entry
+    # Append ledger entry — run_id uses the final directory name (may have -2 suffix);
+    # candidate_slug is the base slug without any collision suffix.
     if result.meta:
         meta = result.meta
         entry = LedgerEntry(
-            run_id=meta.run_id,
+            run_id=ctx.run_id,
             run_date=meta.run_date,
             run_type=meta.run_type,
             candidate_id=meta.pipeline_results.candidate_shipped_id,
             candidate_title=meta.pipeline_results.candidate_shipped_title,
-            candidate_slug=slug,
+            candidate_slug=ctx.slug,
             ic_verdict=meta.quality_gates.ic_verdict,
             ic_score=meta.quality_gates.ic_score,
             dedupe_status=meta.quality_gates.dedupe_result,
