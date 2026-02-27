@@ -8,24 +8,28 @@ You are Claude Code working inside the ODA repository. Follow these rules strict
 ### Feature 01 — Repo Skeleton (DONE)
 Full 8-stage pipeline skeleton runs end-to-end with stub data. No LLM calls, no HTTP fetching, no AWS, no PDF.
 
-**What exists:**
+### Feature 02 — Candidate-Derived Slug + Stable Run ID (DONE)
+Output folders and `run_id` now use a real slug derived from the shipped candidate. Collision-safe: reruns on the same day append `-2`, `-3`, etc.
+
+### Feature 03 — Real Dedupe vs Ledger (DONE)
+Stage 8 now performs real deduplication against prior `SHIP+novel` ledger entries. Exact slug match returns `duplicate`; fuzzy title match (difflib, thresholds 0.88/0.95) returns `near_duplicate`/`duplicate`. Non-novel results force `final_decision=KILL` in `meta.json`.
+
+**What exists (cumulative):**
 - `pyproject.toml`, `requirements.txt`, `.env.example`, `.gitignore`
-- `src/oda/` — full package: `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`
+- `src/oda/` — `cli.py`, `config.py`, `pipeline.py`, `output.py`, `ledger.py`, `slug.py`
 - `src/oda/schemas/` — `signal.py`, `candidate.py`, `evidence.py`, `scoring.py`, `meta.py`
-- `src/oda/stages/` — `s1_collect` through `s8_dedupe` (all stub implementations)
-- `prompts/` — 8 placeholder `.md` files (one per stage)
-- `tests/` — 16 tests passing (`test_cli`, `test_schemas`, `test_ledger`)
-- `infra/docker/Dockerfile` — multi-stage build
-- `ledger/.gitkeep`, `outputs/.gitkeep`
-- `config/oda_config.yaml`, `config/mcp_allowlist.yaml` (pre-existing)
+- `src/oda/stages/` — `s1_collect` through `s7_ic_score` (stub); `s8_dedupe` (real ledger-backed)
+- `prompts/` — 8 placeholder `.md` files
+- `tests/` — 39 tests passing (`test_cli`, `test_schemas`, `test_ledger`, `test_slug`, `test_dedupe`)
+- `infra/docker/Dockerfile`
+- `config/oda_config.yaml`, `config/mcp_allowlist.yaml`
 
 **What is NOT yet implemented:**
-- Real LLM calls (all stages return hardcoded stub data)
+- Real LLM calls (stages 1–7 return hardcoded stub data)
 - Web fetching / canonical source store (SQLite)
 - MCP connectors
 - PDF generation
 - AWS deployment (ECR/ECS/EventBridge/S3/SES)
-- Dedupe against ledger (always returns `novel`)
 - SQS gate enforcement (always passes)
 
 ### Environment
@@ -36,7 +40,7 @@ Full 8-stage pipeline skeleton runs end-to-end with stub data. No LLM calls, no 
 
 ---
 
-## 0A) Concrete Implementation Contracts (Feature 01)
+## 0A) Concrete Implementation Contracts
 
 ### Stage function signatures
 ```python
@@ -52,13 +56,26 @@ s8: dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
 ```
 
 ### Key types
-- `RunContext` — dataclass in `pipeline.py`; fields: `run_type`, `run_date`, `config`, `output_dir`, `slug`
-- `NarrativeArtifacts` — dataclass in `s6_narrate.py`; fields match the 7 output .md files
-- `DedupeResult` — dataclass in `s8_dedupe.py`; `status: Literal["novel","duplicate","near_duplicate"]`
+- `RunContext` — mutable dataclass in `pipeline.py`; fields: `run_type`, `run_date`, `config`, `output_dir`, `slug`
+  - `slug` = base slug (no collision suffix); bootstrapped as `"pending"` in `cli.py`, overwritten after Stage 4
+  - `output_dir` = final unique path (may include `-2` suffix); also overwritten after Stage 4
+  - `run_id` property returns `output_dir.name` — always matches the folder basename exactly
+- `NarrativeArtifacts` — dataclass in `s6_narrate.py`; fields match the 7 output `.md` files
+- `DedupeResult` — dataclass in `s8_dedupe.py`; fields: `status`, `matched_ledger_id`, `similarity_score`
+  - Dedupe compares against `SHIP+novel` ledger entries only (R2); corrupt lines skipped with warning
+  - Slug exact match checked first; then `difflib.SequenceMatcher` fuzzy title match
+  - Thresholds: `near_duplicate` ≥ 0.88, `duplicate` ≥ 0.95; `novel` → `similarity_score=0.0`
+  - Non-novel → `final_decision=KILL` in `_build_meta` (pipeline.py); never HOLD
 - `IcRubricScores.total` — computed property (sum of 8 dimensions); **no `max_score` attr on rubric** (only on `IcScoreResult`)
 
+### Slug rules (`src/oda/slug.py`)
+- `slugify(text)` — NFKD + ASCII-only + lowercase + non-alnum→`-` + trim + max 60 chars + fallback `"opportunity"`
+- `unique_output_dir(base, run_date, run_type, slug)` — appends `-2`/`-3`/... until path is free
+- Halted pipeline (no feasible candidates) uses slug `"halted"`
+- `LedgerEntry.candidate_slug` = base slug; `LedgerEntry.run_id` = full folder name (may include suffix)
+
 ### Output folder
-`outputs/YYYY-MM-DD_{type}_stub/` — slug is hardcoded `"stub"` until Feature 02 derives it from opportunity title.
+`outputs/YYYY-MM-DD_{type}_{slug}/` — slug derived from `Candidate.slug` (run through `slugify()`), falling back to `slugify(Candidate.title)`.
 
 ### Python 3.9 constraints
 - **No backslashes inside f-string expressions** — extract to a variable first
@@ -248,8 +265,12 @@ All secrets via environment variables / Secrets Manager (never commit secrets).
 ## 10) Testing Requirements
 At minimum:
 - schema validation tests for each stage output ✅ (Feature 01)
-- dedupe logic test ✅ (Feature 01 — stub; real test needed when dedupe is implemented)
 - template presence test (all required headings exist) ✅ (Feature 01)
+- slug + collision tests ✅ (Feature 02 — `test_slug.py`, 11 tests)
+- meta.json run_id matches folder ✅ (Feature 02)
+- ledger slug integrity ✅ (Feature 02)
+- dedupe unit tests ✅ (Feature 03 — `test_dedupe.py`: empty ledger, slug match, fuzzy match, HOLD/KILL ignored, corrupt lines, no match)
+- dedupe wiring integration test ✅ (Feature 03 — CLI → pipeline → meta.json → ledger)
 - SQS gate test (fails if thresholds not met) — TODO
 - safe-fetch caps test (simulated) — TODO
 
