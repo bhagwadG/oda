@@ -31,6 +31,8 @@ def synthesize_candidates(cards: List[SignalCard], ctx: "RunContext") -> List[Ca
         "run_type": ctx.run_type,
         "run_date": ctx.run_date,
         "max_candidates": ctx.config.run.max_candidates,
+        "focus_areas": ctx.config.focus_areas,
+        "regional_callouts": ctx.config.regional_callouts,
         "signals": json.loads(
             SignalList(signals=cards).model_dump_json()
         )["signals"],

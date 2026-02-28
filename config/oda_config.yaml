@@ -4,7 +4,7 @@
 
 app:
   name: "oda"
-  timezone: "America/New_York"
+  timezone: "Asia/Kolkata"
   outputs_dir: "outputs"
   ledger_path: "ledger/ledger.jsonl"
   source_store:
@@ -18,8 +18,7 @@ run:
 cadence:
   scheduled_days:
     monday: "digital"
-    wednesday: "digital"
-    friday: "physical"
+    thursday: "digital"
   run_time_local: "09:02"
 
 email:
@@ -90,7 +89,7 @@ models:
   filter: "cheap"
   synthesis: "medium"
   evidence: "medium"
-  narration: "best"
+  narration: "sonnet"
   scoring: "best"
   dedupe: "cheap"
   token_budgets:
@@ -103,9 +102,7 @@ models:
     dedupe: 2000
 
 llm:
-  provider: stub
-  # To use real LLM calls, set provider to "openai" or "anthropic" and
-  # export the corresponding API key env var (OPENAI_API_KEY / ANTHROPIC_API_KEY).
+  provider: anthropic
   openai:
     api_key_env_var: OPENAI_API_KEY
     base_url: ""
@@ -113,9 +110,10 @@ llm:
     api_key_env_var: ANTHROPIC_API_KEY
     base_url: ""
   models:
-    cheap: stub
-    medium: stub
-    best: stub
+    cheap: claude-haiku-4-5
+    sonnet: claude-sonnet-4-6
+    medium: claude-opus-4-6
+    best: claude-opus-4-6
   max_retries: 3
 
 quality_gates:
@@ -183,9 +181,37 @@ corroboration:
   max_bonus_per_link: 15
 
 topics:
-  geography_weights:
-    india: 1.0
-    us: 0.6
+  focus_areas:
+    - "agriculture"
+    - "clean energy"
+    - "fintech"
+    - "financial services"
+    - "pharma"
+    - "renewable energy"
+    - "manufacturing"
+    - "analytics & insights"
+    - "logistics"
+    - "MSMEs"
+    - "AI"
+    - "fishing"
+    - "semiconductors"
+    - "infrastructure"
+    - "space"
+    - "clean air/environment"
+  regional_callouts:
+    himachal_pradesh:
+      - "agriculture"
+      - "fishing"
+      - "cold-chain"
+      - "hydro/renewable"
+      - "tourism-tech"
+    bangalore:
+      - "AI"
+      - "fintech"
+      - "deep-tech"
+      - "SaaS"
+      - "biotech"
+      - "semiconductors"
   avoid_categories:
     - "developer_productivity"
   caution_categories:

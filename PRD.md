@@ -2,8 +2,9 @@
 **Owner:** Arun  
 **Status:** Draft v1 (Consolidated + AWS + Safe Fetching + MCP + Local Dev + PDF Email)  
 **Product:** Agentic pipeline app (CLI-first) that discovers and outputs high-signal venture opportunities  
-**Markets:** India (primary), United States (secondary)  
-**Cadence:** 3 runs/week @ 9:02am ET (Mon digital, Wed digital, Fri physical)  
+**Markets:** India (pan-India primary; Himachal Pradesh + Bangalore regional callouts)
+**Cadence:** 2 runs/week @ 9:02am IST — Mon (digital), Thu (digital odd ISO weeks / physical even ISO weeks)
+**Focus Areas:** agriculture, clean energy, fintech, financial services, pharma, renewable energy, manufacturing, analytics & insights, logistics, MSMEs, AI, fishing, semiconductors, infrastructure, space, clean air/environment
 **Hard Constraints:** evidence-backed, non-cookie-cutter, deduped; avoid dev productivity; avoid red-tape unless exceptional
 
 ---
@@ -17,7 +18,7 @@ ODA operates on two layers:
 Identify asymmetric opportunities by synthesizing:
 - capability shifts (AI agents, infra, automation, data platforms)
 - structural inefficiencies in industries / workflows
-- India↔US cross-market arbitrage
+- India↔global cross-market arbitrage
 - opportunities unlocked in the last 0–3 years
 
 Each shipped opportunity must explicitly explain:
@@ -25,7 +26,7 @@ Each shipped opportunity must explicitly explain:
 - what workflow/industry is disrupted
 - why incumbents won’t respond fast
 - why it’s high leverage for a small team
-- why it’s India-first (US secondary optional)
+- why it’s India-first (pan-India preferred; regional callouts for Himachal Pradesh + Bangalore)
 
 ### Layer 2 — Opportunity Discovery Agent (Engineering Layer)
 Build ODA with spec-driven, testable components:
@@ -96,7 +97,7 @@ ODA ingests signals across:
 - Each source produces a structured `signal_card`.
 - Per-run raw collection caps to prevent token/crawl waste.
 
-#### Tier 1 — Frontier Capability and Technology Shift Sources (extremely high yield)
+#### Tier 1 — Frontier Capability, Authoritative Global Research (extremely high yield)
 - https://www.anthropic.com/research
 - https://openai.com/blog
 - https://deepmind.google/discover/blog/
@@ -106,40 +107,147 @@ ODA ingests signals across:
 - https://cloud.google.com/blog/products/ai-machine-learning/
 - https://stripe.com/blog
 - https://github.com/trending
-- https://news.ycombinator.com/
+- https://arxiv.org/
+- https://scholar.google.com/
+- https://hai.stanford.edu/
+- https://www.reuters.com/
+- https://www.fao.org/ (agriculture)
+- https://www.irena.org/ (renewable energy)
+- https://www.iea.org/ (energy)
+- https://www.who.int/ (pharma/health)
+- https://www.unido.org/ (manufacturing)
+- https://www.bis.org/ (financial services)
+- https://www.nasa.gov/ (space)
+- https://www.esa.int/ (space)
+- https://www.worldbank.org/ (infrastructure/development)
 
-Signal types: new model capabilities, infra/tooling primitives, cost/scaling breakthroughs.
+Signal types: new model capabilities, infra/tooling primitives, cost/scaling breakthroughs, authoritative global research.
 
-#### Tier 2 — Startup Emergence and Early Product Ecosystem Signals (very high yield)
+#### Tier 2 — Business News, Market Intelligence, Consulting Research (very high yield)
+**Startup ecosystem:**
 - https://www.producthunt.com/
 - https://www.ycombinator.com/companies
 - https://www.ycombinator.com/blog
 - https://www.indiehackers.com/
-- https://www.crunchbase.com/discover *(freemium / limited)*
-- https://pitchbook.com/news/articles *(paid; optional only)*
-- https://www.ashbyhq.com/jobs
 - https://wellfound.com/jobs
 - https://github.com/topics/artificial-intelligence
-- https://www.linkedin.com/feed/hashtag/startups/ *(limited; careful)*
 
-Signal types: new categories, founder patterns, hiring trends, infra gaps.
+**Business news & market intelligence (India + global):**
+- https://economictimes.indiatimes.com/
+- https://www.livemint.com/
+- https://www.business-standard.com/
+- https://www.moneycontrol.com/
+- https://restofworld.org/
+- https://techcrunch.com/
 
-#### Tier 3 — India-Specific Structural, Market, and Policy Signals (extremely high yield for India)
+**Consulting / research:**
+- https://www.mckinsey.com/featured-insights
+- https://www2.deloitte.com/in
+- https://www.pwc.in/
+- https://www.bcg.com/publications
+- https://www.technologyreview.com/
+
+**Procurement & funding:**
+- https://gem.gov.in/ (Government e-Marketplace)
+- https://www.crunchbase.com/discover *(freemium / limited)*
+- https://tracxn.com/
+- https://patents.google.com/
+
+**Sector-specific (global best-in-class):**
+- https://agfundernews.com/ (agriculture)
+- https://www.finextra.com/ (fintech)
+- https://www.eetimes.com/ (semiconductors)
+- https://www.semiconductors.org/ (semiconductors)
+- https://spacenews.com/ (space)
+- https://www.adb.org/ (infrastructure/development)
+- https://www.eea.europa.eu/ (environment)
+- https://unfccc.int/ (climate)
+- https://about.bnef.com/ (clean energy)
+
+Signal types: new categories, founder patterns, hiring trends, infra gaps, market momentum, funding signals.
+
+#### Tier 3 — India-Specific Structural, Sector Bodies, and Policy Signals (extremely high yield for India)
+**India startup / tech news:**
 - https://entrackr.com/
 - https://inc42.com/
 - https://yourstory.com/
+- https://finshots.in/
+- https://www.ndtvprofit.com/
 - https://the-ken.com/ *(paid; optional only)*
+
+**India government / policy / regulators:**
 - https://data.gov.in/
 - https://www.meity.gov.in/
 - https://www.indiabudget.gov.in/
 - https://www.startupindia.gov.in/
-- https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx
+- https://www.rbi.org.in/
 - https://dpiit.gov.in/
+- https://niti.gov.in/
+- https://pib.gov.in/
+- https://eprocure.gov.in/
+- https://ipindia.gov.in/
 
-Signal types: policy shifts, digitization gaps, infra investment, red-tape risk indicators.
+**Agriculture:**
+- https://icar.org.in/
+- https://agmarknet.gov.in/
+- https://icrisat.org/
+- https://apeda.gov.in/
+- https://nabard.org/
+- https://agritech.tnau.ac.in/
+- https://www.wur.nl/ (global)
 
-#### Tier 4 — Operator Pain, Builder Friction, Real-World Problems (very high yield)
+**Clean energy / renewable / clean air:**
+- https://mnre.gov.in/
+- https://cea.nic.in/
+- https://www.ireda.in/
+- https://cpcb.nic.in/
+- https://safar.iitm.ac.in/
+- https://moef.gov.in/
+
+**Fintech / financial services:**
+- https://www.npci.org.in/
+- https://www.sebi.gov.in/
+- https://www.sidbi.in/
+
+**Pharma:**
+- https://cdsco.gov.in/
+- https://pharmexcil.com/
+
+**Manufacturing / MSMEs:**
+- https://msme.gov.in/
+- https://www.cii.in/
+- https://www.ficci.in/
+
+**Analytics / AI:**
+- https://nasscom.in/
+
+**Logistics:**
+- https://sagarmala.gov.in/
+
+**Fishing:**
+- https://cmfri.org.in/
+- https://mpeda.gov.in/
+- https://dof.gov.in/
+
+**Semiconductors:**
+- https://iesa.org/
+- https://www.tsmc.com/ (global)
+
+**Infrastructure:**
+- https://nhai.gov.in/
+- https://smartcities.gov.in/
+
+**Space:**
+- https://isro.gov.in/
+- https://in-space.gov.in/
+
+Signal types: policy shifts, digitization gaps, infra investment, sector-specific demand signals, red-tape risk indicators.
+
+#### Tier 4 — Discussion Forums, Operator Pain, Builder Friction (very high yield)
 - https://news.ycombinator.com/ (Show HN, discussions)
+- https://www.reddit.com/r/india/
+- https://www.reddit.com/r/IndiaInvestments/
+- https://www.reddit.com/r/Entrepreneur/
 - https://www.reddit.com/r/startups/
 - https://www.reddit.com/r/developersIndia/
 - https://www.reddit.com/r/SaaS/
@@ -147,8 +255,8 @@ Signal types: policy shifts, digitization gaps, infra investment, red-tape risk 
 - https://dev.to/
 - https://lobste.rs/
 - https://www.indiehackers.com/products
-- https://twitter.com/ (curated lists; careful)
-- https://www.teamblind.com/
+- https://himachal.nic.in/ (regional — Himachal Pradesh)
+- https://itbt.karnataka.gov.in/ (regional — Bangalore/Karnataka)
 
 Guardrail: avoid drifting into developer productivity.
 
@@ -342,7 +450,7 @@ ODA must run from Git on AWS and deliver results via email with PDF attachment.
 AWS components (V1 default):
 - ECR (image)
 - ECS Fargate (task)
-- EventBridge Scheduler (cron M/W/F 9:02am ET)
+- EventBridge Scheduler (cron Mon/Thu 9:02am IST)
 - S3 outputs
 - SES email (SendRawEmail for attachments)
 - Secrets Manager for API keys (Phase 3 hardening; Phase 1 may use env vars)

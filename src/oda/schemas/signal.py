@@ -10,7 +10,7 @@ class SignalCard(BaseModel):
     source_url: str
     source_tier: Literal[1, 2, 3, 4, 5]
     source_type: str  # e.g. "blog", "rss", "github", "policy", "marketplace"
-    geography: Literal["india", "us", "global"]
+    geography: Literal["india", "global"]
     signal_class: str  # e.g. "capability_shift", "market_pain", "policy_shift"
     summary: str
     raw_text: str = ""

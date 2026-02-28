@@ -25,14 +25,27 @@ WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturd
 
 
 def _detect_scheduled_type(config: OdaConfig) -> Literal["digital", "physical"] | None:
-    """Return run type for today based on cadence config, or None if not a scheduled day."""
+    """Return run type for today based on cadence config, or None if not a scheduled day.
+
+    For Thursday: alternates digital (odd ISO weeks) / physical (even ISO weeks).
+    All other scheduled days use the type from config directly.
+    """
     tz = ZoneInfo(config.app.timezone)
-    today_name = WEEKDAY_NAMES[datetime.now(tz).weekday()]
+    now = datetime.now(tz)
+    today_name = WEEKDAY_NAMES[now.weekday()]
     scheduled = config.cadence.scheduled_days
     run_type = scheduled.get(today_name)
-    if run_type in ("digital", "physical"):
-        return run_type  # type: ignore[return-value]
-    return None
+    if run_type not in ("digital", "physical"):
+        return None
+
+    # Thursday alternation: odd ISO week → digital, even → physical
+    if today_name == "thursday":
+        iso_week = now.isocalendar()[1]
+        if iso_week % 2 == 1:
+            return "digital"
+        return "physical"
+
+    return run_type  # type: ignore[return-value]
 
 
 def _make_output_dir(config: OdaConfig, run_type: str, run_date: str, slug: str) -> Path:

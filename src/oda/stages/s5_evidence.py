@@ -35,20 +35,41 @@ log = logging.getLogger(__name__)
 _SEEDS: Dict[str, Dict[str, List[str]]] = {
     "digital": {
         "india": [
+            # India startup / tech
             "https://entrackr.com/",
             "https://inc42.com/",
             "https://yourstory.com/",
             "https://www.meity.gov.in/",
+            # Global tech
             "https://news.ycombinator.com/",
             "https://openai.com/blog",
             "https://github.com/trending",
-        ],
-        "us": [
-            "https://news.ycombinator.com/",
-            "https://openai.com/blog",
-            "https://github.com/trending",
-            "https://www.indiehackers.com/",
-            "https://www.producthunt.com/",
+            # Business news
+            "https://economictimes.indiatimes.com/",
+            "https://www.livemint.com/",
+            "https://www.business-standard.com/",
+            "https://www.moneycontrol.com/",
+            "https://restofworld.org/",
+            "https://techcrunch.com/",
+            "https://finshots.in/",
+            # Discussion & ideas
+            "https://www.reddit.com/r/india/",
+            "https://www.reddit.com/r/IndiaInvestments/",
+            "https://lobste.rs/",
+            "https://dev.to/",
+            # Research
+            "https://arxiv.org/",
+            "https://nasscom.in/",
+            "https://niti.gov.in/",
+            # Fintech / financial services
+            "https://www.npci.org.in/",
+            "https://www.sebi.gov.in/",
+            # AI / analytics
+            "https://hai.stanford.edu/",
+            # Procurement / funding
+            "https://gem.gov.in/",
+            "https://www.crunchbase.com/",
+            "https://tracxn.com/",
         ],
         "global": [
             "https://news.ycombinator.com/",
@@ -56,27 +77,63 @@ _SEEDS: Dict[str, Dict[str, List[str]]] = {
             "https://github.com/trending",
             "https://entrackr.com/",
             "https://inc42.com/",
+            "https://www.reuters.com/",
+            "https://restofworld.org/",
+            "https://techcrunch.com/",
+            "https://arxiv.org/",
+            "https://www.reddit.com/r/Entrepreneur/",
+            "https://www.reddit.com/r/startups/",
         ],
     },
     "physical": {
         "india": [
+            # India manufacturing / physical
             "https://www.ibef.org/industry",
             "https://www.indiamart.com/",
             "https://entrackr.com/",
             "https://inc42.com/",
             "https://www.makeinindia.com/",
             "https://news.ycombinator.com/",
-        ],
-        "us": [
-            "https://www.alibaba.com/",
-            "https://news.ycombinator.com/",
-            "https://www.indiehackers.com/",
+            # Business news
+            "https://economictimes.indiatimes.com/",
+            "https://www.livemint.com/",
+            # Agriculture
+            "https://icar.org.in/",
+            "https://agmarknet.gov.in/",
+            "https://nabard.org/",
+            "https://agfundernews.com/",
+            # Manufacturing / MSMEs
+            "https://msme.gov.in/",
+            "https://www.cii.in/",
+            "https://www.ficci.in/",
+            # Clean energy / renewable
+            "https://mnre.gov.in/",
+            "https://www.ireda.in/",
+            "https://www.irena.org/",
+            # Logistics
+            "https://sagarmala.gov.in/",
+            # Fishing
+            "https://cmfri.org.in/",
+            "https://mpeda.gov.in/",
+            # Procurement
+            "https://gem.gov.in/",
+            "https://eprocure.gov.in/",
+            # Infrastructure
+            "https://nhai.gov.in/",
+            "https://smartcities.gov.in/",
+            "https://pib.gov.in/",
+            # Space
+            "https://isro.gov.in/",
         ],
         "global": [
             "https://www.ibef.org/industry",
             "https://www.indiamart.com/",
             "https://news.ycombinator.com/",
             "https://www.makeinindia.com/",
+            "https://www.fao.org/",
+            "https://www.iea.org/",
+            "https://www.worldbank.org/",
+            "https://www.unido.org/",
         ],
     },
 }
@@ -86,7 +143,9 @@ _SEEDS: Dict[str, Dict[str, List[str]]] = {
 # ---------------------------------------------------------------------------
 
 _DOMAIN_META: Dict[str, Tuple[int, str]] = {
-    # Tier 1
+    # ---------------------------------------------------------------
+    # Tier 1 — Frontier capability / authoritative global research
+    # ---------------------------------------------------------------
     "openai.com": (1, "research"),
     "anthropic.com": (1, "research"),
     "deepmind.google": (1, "research"),
@@ -98,15 +157,64 @@ _DOMAIN_META: Dict[str, Tuple[int, str]] = {
     "stripe.com": (1, "blog"),
     "github.com": (1, "repo"),
     "arxiv.org": (1, "research"),
-    # Tier 2
+    "scholar.google.com": (1, "research"),
+    "hai.stanford.edu": (1, "research"),
+    "www.reuters.com": (1, "news"),
+    "www.fao.org": (1, "research"),
+    "www.irena.org": (1, "research"),
+    "www.iea.org": (1, "research"),
+    "www.who.int": (1, "research"),
+    "www.unido.org": (1, "research"),
+    "www.bis.org": (1, "research"),
+    "www.nasa.gov": (1, "research"),
+    "www.esa.int": (1, "research"),
+    "www.worldbank.org": (1, "research"),
+
+    # ---------------------------------------------------------------
+    # Tier 2 — Business news, consulting, startup signals
+    # ---------------------------------------------------------------
     "www.producthunt.com": (2, "news"),
     "www.ycombinator.com": (2, "news"),
     "www.indiehackers.com": (2, "forum"),
     "wellfound.com": (2, "news"),
-    # Tier 3 India
+    # Business news & market intelligence
+    "economictimes.indiatimes.com": (2, "news"),
+    "www.livemint.com": (2, "news"),
+    "www.business-standard.com": (2, "news"),
+    "www.moneycontrol.com": (2, "news"),
+    "restofworld.org": (2, "news"),
+    "techcrunch.com": (2, "news"),
+    # Research & consulting
+    "www.mckinsey.com": (2, "research"),
+    "www2.deloitte.com": (2, "research"),
+    "www.pwc.in": (2, "research"),
+    "www.bcg.com": (2, "research"),
+    "www.technologyreview.com": (2, "research"),
+    # Procurement & funding
+    "gem.gov.in": (2, "marketplace"),
+    "www.crunchbase.com": (2, "news"),
+    "tracxn.com": (2, "news"),
+    "patents.google.com": (2, "research"),
+    # Sector-specific
+    "agfundernews.com": (2, "news"),
+    "www.finextra.com": (2, "news"),
+    "www.eetimes.com": (2, "news"),
+    "www.semiconductors.org": (2, "research"),
+    "spacenews.com": (2, "news"),
+    "www.adb.org": (2, "policy"),
+    "www.eea.europa.eu": (2, "research"),
+    "unfccc.int": (2, "policy"),
+    "about.bnef.com": (2, "research"),
+
+    # ---------------------------------------------------------------
+    # Tier 3 — India gov, sector bodies, research institutions
+    # ---------------------------------------------------------------
     "entrackr.com": (3, "news"),
     "inc42.com": (3, "news"),
     "yourstory.com": (3, "news"),
+    "finshots.in": (3, "news"),
+    "www.ndtvprofit.com": (3, "news"),
+    "en.wikipedia.org": (3, "reference"),
     "www.meity.gov.in": (3, "policy"),
     "meity.gov.in": (3, "policy"),
     "www.rbi.org.in": (3, "policy"),
@@ -119,18 +227,77 @@ _DOMAIN_META: Dict[str, Tuple[int, str]] = {
     "www.ibef.org": (3, "research"),
     "ibef.org": (3, "research"),
     "www.makeinindia.com": (3, "policy"),
-    # Tier 4
+    # Procurement & funding (India)
+    "eprocure.gov.in": (3, "policy"),
+    "ipindia.gov.in": (3, "policy"),
+    # Agriculture
+    "icar.org.in": (3, "research"),
+    "agmarknet.gov.in": (3, "dataset"),
+    "icrisat.org": (3, "research"),
+    "apeda.gov.in": (3, "policy"),
+    "nabard.org": (3, "research"),
+    "agritech.tnau.ac.in": (3, "research"),
+    "www.wur.nl": (3, "research"),
+    # Clean energy / renewable / clean air
+    "mnre.gov.in": (3, "policy"),
+    "cea.nic.in": (3, "dataset"),
+    "www.ireda.in": (3, "policy"),
+    "cpcb.nic.in": (3, "policy"),
+    "safar.iitm.ac.in": (3, "research"),
+    "moef.gov.in": (3, "policy"),
+    # Fintech / financial services
+    "www.npci.org.in": (3, "policy"),
+    "www.sebi.gov.in": (3, "policy"),
+    "www.sidbi.in": (3, "policy"),
+    # Pharma
+    "cdsco.gov.in": (3, "policy"),
+    "pharmexcil.com": (3, "research"),
+    # Manufacturing / MSMEs
+    "msme.gov.in": (3, "policy"),
+    "www.cii.in": (3, "research"),
+    "www.ficci.in": (3, "research"),
+    # Analytics / AI
+    "nasscom.in": (3, "research"),
+    "niti.gov.in": (3, "policy"),
+    # Logistics
+    "sagarmala.gov.in": (3, "policy"),
+    # Fishing
+    "cmfri.org.in": (3, "research"),
+    "mpeda.gov.in": (3, "policy"),
+    "dof.gov.in": (3, "policy"),
+    # Semiconductors
+    "iesa.org": (3, "research"),
+    "www.tsmc.com": (3, "blog"),
+    # Infrastructure
+    "nhai.gov.in": (3, "policy"),
+    "smartcities.gov.in": (3, "policy"),
+    "pib.gov.in": (3, "policy"),
+    # Space
+    "isro.gov.in": (3, "research"),
+    "in-space.gov.in": (3, "policy"),
+
+    # ---------------------------------------------------------------
+    # Tier 4 — Discussion forums, blogs, regional
+    # ---------------------------------------------------------------
     "news.ycombinator.com": (4, "forum"),
     "www.reddit.com": (4, "forum"),
     "stackoverflow.com": (4, "forum"),
     "dev.to": (4, "blog"),
     "lobste.rs": (4, "forum"),
-    # Tier 5
+    # Regional
+    "himachal.nic.in": (4, "policy"),
+    "itbt.karnataka.gov.in": (4, "policy"),
+
+    # ---------------------------------------------------------------
+    # Tier 5 — Marketplaces, trade data
+    # ---------------------------------------------------------------
     "www.indiamart.com": (5, "marketplace"),
     "www.alibaba.com": (5, "marketplace"),
     "www.tradeindia.com": (5, "marketplace"),
     "www.exportgenius.in": (5, "research"),
     "www.dgft.gov.in": (5, "policy"),
+    "www.bis.gov.in": (5, "policy"),
+    "www.nseindia.com": (5, "marketplace"),
 }
 
 _DEFAULT_META: Tuple[int, str] = (4, "blog")
@@ -193,23 +360,86 @@ def jaccard(a: FrozenSet[str], b: FrozenSet[str]) -> float:
 # ---------------------------------------------------------------------------
 
 _DOMAIN_TTL_KEY: Dict[str, str] = {
+    # Short TTL — trending / ephemeral
     "news.ycombinator.com": "hn_front_or_trending",
     "github.com": "github_trending",
     "www.producthunt.com": "producthunt",
     "wellfound.com": "job_boards",
+    # Research & blogs (30d)
     "openai.com": "research_and_blogs",
     "anthropic.com": "research_and_blogs",
     "deepmind.google": "research_and_blogs",
     "deepmind.com": "research_and_blogs",
     "arxiv.org": "research_and_blogs",
+    "scholar.google.com": "research_and_blogs",
+    "hai.stanford.edu": "research_and_blogs",
+    "www.mckinsey.com": "research_and_blogs",
+    "www2.deloitte.com": "research_and_blogs",
+    "www.pwc.in": "research_and_blogs",
+    "www.bcg.com": "research_and_blogs",
+    "www.technologyreview.com": "research_and_blogs",
+    "www.fao.org": "research_and_blogs",
+    "www.irena.org": "research_and_blogs",
+    "www.iea.org": "research_and_blogs",
+    "www.who.int": "research_and_blogs",
+    "www.unido.org": "research_and_blogs",
+    "www.bis.org": "research_and_blogs",
+    "www.worldbank.org": "research_and_blogs",
+    "nasscom.in": "research_and_blogs",
+    "www.cii.in": "research_and_blogs",
+    "www.ficci.in": "research_and_blogs",
+    "icar.org.in": "research_and_blogs",
+    "icrisat.org": "research_and_blogs",
+    "nabard.org": "research_and_blogs",
+    "agritech.tnau.ac.in": "research_and_blogs",
+    "www.wur.nl": "research_and_blogs",
+    "about.bnef.com": "research_and_blogs",
+    "www.eea.europa.eu": "research_and_blogs",
+    "cmfri.org.in": "research_and_blogs",
+    "pharmexcil.com": "research_and_blogs",
+    "iesa.org": "research_and_blogs",
+    "www.semiconductors.org": "research_and_blogs",
+    "www.nasa.gov": "research_and_blogs",
+    "www.esa.int": "research_and_blogs",
+    "www.adb.org": "research_and_blogs",
+    "isro.gov.in": "research_and_blogs",
+    "safar.iitm.ac.in": "research_and_blogs",
+    # Policy & budget (30-90d)
     "www.meity.gov.in": "policy_and_budget",
     "meity.gov.in": "policy_and_budget",
     "www.rbi.org.in": "policy_and_budget",
     "dpiit.gov.in": "policy_and_budget",
     "www.indiabudget.gov.in": "policy_and_budget",
+    "niti.gov.in": "policy_and_budget",
+    "mnre.gov.in": "policy_and_budget",
+    "cea.nic.in": "policy_and_budget",
+    "www.ireda.in": "policy_and_budget",
+    "cpcb.nic.in": "policy_and_budget",
+    "moef.gov.in": "policy_and_budget",
+    "www.npci.org.in": "policy_and_budget",
+    "www.sebi.gov.in": "policy_and_budget",
+    "www.sidbi.in": "policy_and_budget",
+    "cdsco.gov.in": "policy_and_budget",
+    "msme.gov.in": "policy_and_budget",
+    "sagarmala.gov.in": "policy_and_budget",
+    "mpeda.gov.in": "policy_and_budget",
+    "dof.gov.in": "policy_and_budget",
+    "nhai.gov.in": "policy_and_budget",
+    "smartcities.gov.in": "policy_and_budget",
+    "pib.gov.in": "policy_and_budget",
+    "in-space.gov.in": "policy_and_budget",
+    "apeda.gov.in": "policy_and_budget",
+    "eprocure.gov.in": "policy_and_budget",
+    "ipindia.gov.in": "policy_and_budget",
+    "unfccc.int": "policy_and_budget",
+    "himachal.nic.in": "policy_and_budget",
+    "itbt.karnataka.gov.in": "policy_and_budget",
+    # Marketplaces & listings (7d)
     "www.indiamart.com": "marketplaces_and_listings",
     "www.alibaba.com": "marketplaces_and_listings",
     "www.tradeindia.com": "marketplaces_and_listings",
+    "gem.gov.in": "marketplaces_and_listings",
+    "agmarknet.gov.in": "marketplaces_and_listings",
 }
 
 
@@ -597,7 +827,7 @@ def build_evidence_digest(
     mcp_seed_urls: set = set()
 
     geo = (candidate.geography or "global").strip().lower()
-    if geo not in {"india", "us", "global"}:
+    if geo not in {"india", "global"}:
         geo = "global"
 
     if not ctx.config.mcp.enabled:

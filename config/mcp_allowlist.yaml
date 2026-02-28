@@ -19,6 +19,7 @@ connectors:
     connector_mode: "evidence"
     api_domains: []        # empty: connector HTTP may reach allowed_domains (§3D)
     allowed_domains:
+      # Tier 1 — tech / frontier
       - "aws.amazon.com"
       - "stripe.com"
       - "netflixtechblog.com"
@@ -29,9 +30,13 @@ connectors:
       - "deepmind.google"
       - "ycombinator.com"
       - "producthunt.com"
+      # India startup / tech
       - "inc42.com"
       - "entrackr.com"
       - "yourstory.com"
+      - "finshots.in"
+      - "ndtvprofit.com"
+      # India gov / policy
       - "meity.gov.in"
       - "indiabudget.gov.in"
       - "rbi.org.in"
@@ -41,6 +46,42 @@ connectors:
       - "makeinindia.com"
       - "bis.gov.in"
       - "nseindia.com"
+      - "niti.gov.in"
+      - "pib.gov.in"
+      # Business news
+      - "economictimes.indiatimes.com"
+      - "livemint.com"
+      - "business-standard.com"
+      - "moneycontrol.com"
+      - "reuters.com"
+      - "restofworld.org"
+      - "techcrunch.com"
+      # Agriculture
+      - "icar.org.in"
+      - "agmarknet.gov.in"
+      - "nabard.org"
+      - "agfundernews.com"
+      - "fao.org"
+      # Clean energy / environment
+      - "mnre.gov.in"
+      - "ireda.in"
+      - "irena.org"
+      - "iea.org"
+      # Fintech
+      - "npci.org.in"
+      - "sebi.gov.in"
+      - "finextra.com"
+      # Manufacturing / MSMEs
+      - "msme.gov.in"
+      - "cii.in"
+      - "ficci.in"
+      # Research
+      - "nasscom.in"
+      - "mckinsey.com"
+      - "worldbank.org"
+      # Space
+      - "isro.gov.in"
+      - "spacenews.com"
     notes: "Prefer RSS/Atom feeds; evidence URLs filtered to allowed_domains."
 
   - id: "hackernews"

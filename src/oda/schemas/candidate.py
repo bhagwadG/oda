@@ -9,7 +9,7 @@ class Candidate(BaseModel):
     title: str
     slug: str
     opportunity_type: Literal["digital", "physical"]
-    geography: Literal["india", "us", "global"]
+    geography: Literal["india", "global"]
     why_now: str
     buyer: str
     pain_point: str

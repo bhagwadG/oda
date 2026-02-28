@@ -8,7 +8,8 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from oda.cli import cli
+from oda.cli import _detect_scheduled_type, cli
+from oda.config import OdaConfig
 from oda.llm import LlmClient
 from oda.schemas.meta import KilledCandidate
 
@@ -233,3 +234,63 @@ def test_collision_creates_suffix(tmp_path: Path) -> None:
     assert n2 == n1 + 1, (
         f"Expected consecutive collision suffix: {out_dir1.name!r} → {out_dir2.name!r}"
     )
+
+
+class TestDetectScheduledType:
+    """Tests for Thursday alternation logic in _detect_scheduled_type."""
+
+    def test_thursday_odd_week_returns_digital(self):
+        """Thursday in an odd ISO week → digital."""
+        from datetime import datetime
+        from unittest.mock import patch as _patch
+
+        config = OdaConfig()
+        # ISO week 1 is odd → digital
+        fake_now = datetime(2026, 1, 1, 10, 0, 0)  # 2026-01-01 is Thursday, ISO week 1
+        with _patch("oda.cli.datetime") as mock_dt:
+            mock_dt.now.return_value = fake_now
+            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+            result = _detect_scheduled_type(config)
+        assert result == "digital"
+
+    def test_thursday_even_week_returns_physical(self):
+        """Thursday in an even ISO week → physical."""
+        from datetime import datetime
+        from unittest.mock import patch as _patch
+
+        config = OdaConfig()
+        # ISO week 2 is even → physical
+        fake_now = datetime(2026, 1, 8, 10, 0, 0)  # 2026-01-08 is Thursday, ISO week 2
+        with _patch("oda.cli.datetime") as mock_dt:
+            mock_dt.now.return_value = fake_now
+            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+            result = _detect_scheduled_type(config)
+        assert result == "physical"
+
+    def test_monday_always_digital(self):
+        """Monday returns digital regardless of ISO week parity."""
+        from datetime import datetime
+        from unittest.mock import patch as _patch
+
+        config = OdaConfig()
+        # 2026-01-05 is Monday, ISO week 2 (even)
+        fake_now = datetime(2026, 1, 5, 10, 0, 0)
+        with _patch("oda.cli.datetime") as mock_dt:
+            mock_dt.now.return_value = fake_now
+            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+            result = _detect_scheduled_type(config)
+        assert result == "digital"
+
+    def test_non_scheduled_day_returns_none(self):
+        """A non-scheduled day (Tuesday) returns None."""
+        from datetime import datetime
+        from unittest.mock import patch as _patch
+
+        config = OdaConfig()
+        # 2026-01-06 is Tuesday
+        fake_now = datetime(2026, 1, 6, 10, 0, 0)
+        with _patch("oda.cli.datetime") as mock_dt:
+            mock_dt.now.return_value = fake_now
+            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
+            result = _detect_scheduled_type(config)
+        assert result is None

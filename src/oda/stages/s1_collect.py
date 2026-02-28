@@ -34,6 +34,8 @@ def collect_signals(ctx: "RunContext") -> List[SignalCard]:
         "run_date": ctx.run_date,
         "avoid_categories": ctx.config.avoid_categories,
         "max_signal_cards": ctx.config.run.max_signal_cards_total,
+        "focus_areas": ctx.config.focus_areas,
+        "regional_callouts": ctx.config.regional_callouts,
     }, indent=2)
 
     result = client.query(

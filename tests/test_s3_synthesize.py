@@ -79,3 +79,28 @@ class TestSynthesizeCandidates:
         ctx.llm_client = None
         with pytest.raises(RuntimeError, match="llm_client not initialised"):
             synthesize_candidates([_signal()], ctx)
+
+    def test_focus_areas_in_user_json(self, tmp_path):
+        """The LLM user payload includes focus_areas and regional_callouts."""
+        import json as _json
+        from unittest.mock import patch as _patch
+
+        ctx = _make_ctx(tmp_path)
+        captured_user = {}
+
+        def _capture_query(self, *, stage, model_name, system, user, response_model):
+            captured_user["payload"] = _json.loads(user)
+            return LlmResult(
+                value=CandidateList(candidates=[_candidate()]), usage=_usage()
+            )
+
+        with _patch.object(LlmClient, "query", _capture_query):
+            synthesize_candidates([_signal()], ctx)
+
+        payload = captured_user["payload"]
+        assert "focus_areas" in payload
+        assert isinstance(payload["focus_areas"], list)
+        assert len(payload["focus_areas"]) >= 10
+        assert "regional_callouts" in payload
+        assert "himachal_pradesh" in payload["regional_callouts"]
+        assert "bangalore" in payload["regional_callouts"]

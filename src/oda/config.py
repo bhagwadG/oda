@@ -13,9 +13,28 @@ class SourceStoreConfig(BaseModel):
     path: str = "ledger/sources.sqlite"
 
 
+class TopicsConfig(BaseModel):
+    focus_areas: list[str] = Field(default_factory=lambda: [
+        "agriculture", "clean energy", "fintech", "financial services",
+        "pharma", "renewable energy", "manufacturing", "analytics & insights",
+        "logistics", "MSMEs", "AI", "fishing", "semiconductors",
+        "infrastructure", "space", "clean air/environment",
+    ])
+    regional_callouts: dict[str, list[str]] = Field(default_factory=lambda: {
+        "himachal_pradesh": [
+            "agriculture", "fishing", "cold-chain", "hydro/renewable", "tourism-tech",
+        ],
+        "bangalore": [
+            "AI", "fintech", "deep-tech", "SaaS", "biotech", "semiconductors",
+        ],
+    })
+    avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
+    caution_categories: list[str] = Field(default_factory=lambda: ["heavy_government_clearance"])
+
+
 class AppConfig(BaseModel):
     name: str = "oda"
-    timezone: str = "America/New_York"
+    timezone: str = "Asia/Kolkata"
     outputs_dir: str = "outputs"
     ledger_path: str = "ledger/ledger.jsonl"
     source_store: SourceStoreConfig = Field(default_factory=SourceStoreConfig)
@@ -30,8 +49,7 @@ class CadenceConfig(BaseModel):
     scheduled_days: dict[str, str] = Field(
         default_factory=lambda: {
             "monday": "digital",
-            "wednesday": "digital",
-            "friday": "physical",
+            "thursday": "digital",
         }
     )
     run_time_local: str = "09:02"
@@ -226,7 +244,16 @@ class OdaConfig(BaseModel):
     reference_traversal: ReferenceTraversalConfig = Field(default_factory=ReferenceTraversalConfig)
     corroboration: CorroborationConfig = Field(default_factory=CorroborationConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
+    topics: TopicsConfig = Field(default_factory=TopicsConfig)
     avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
+
+    @property
+    def focus_areas(self) -> list[str]:
+        return self.topics.focus_areas
+
+    @property
+    def regional_callouts(self) -> dict[str, list[str]]:
+        return self.topics.regional_callouts
 
 
 def _flatten_config(raw: dict[str, Any]) -> dict[str, Any]:
@@ -235,6 +262,9 @@ def _flatten_config(raw: dict[str, Any]) -> dict[str, Any]:
     topics = raw.get("topics", {})
     if "avoid_categories" in topics:
         result["avoid_categories"] = topics["avoid_categories"]
+    if "caution_categories" in topics:
+        result.setdefault("topics", {})
+        result["topics"]["caution_categories"] = topics["caution_categories"]
     return result
 
 
