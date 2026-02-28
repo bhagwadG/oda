@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/oda-logo.svg" alt="ODA logo" width="760" />
+  <img src="assets/oda-logo.svg" alt="ODA logo" width="900" />
 </p>
 
 # ODA
@@ -11,52 +11,9 @@ Built for India, ODA scans high-signal market, policy, and technology shifts, tu
 
 ## The ODA Graphic
 
-```mermaid
-flowchart TD
-    subgraph S[Signal Layer]
-      S1[Tech Releases]
-      S2[Startup + Ecosystem Feeds]
-      S3[India Policy + Regulatory Updates]
-      S4[Operator Pain + Forums]
-      S5[Market + Supply Signals]
-    end
-
-    subgraph E[ODA Intelligence Engine]
-      E1[Collect]
-      E2[Filter]
-      E3[Synthesize]
-      E4[Feasibility Gate]
-      E5[Evidence + SQS]
-      E6[Narrative Build]
-      E7[IC Scoring]
-      E8[Dedup + Commit]
-    end
-
-    subgraph O[Decision Outputs]
-      O1[SHIP]
-      O2[HOLD]
-      O3[KILL]
-    end
-
-    subgraph D[Delivery Layer]
-      D1[Output Folder]
-      D2[PDF Brief]
-      D3[SES Email]
-      D4[Opportunity Ledger]
-    end
-
-    S1 --> E1
-    S2 --> E1
-    S3 --> E1
-    S4 --> E1
-    S5 --> E1
-    E1 --> E2 --> E3 --> E4 --> E5 --> E6 --> E7 --> E8
-    E7 --> O1
-    E7 --> O2
-    E7 --> O3
-    O1 --> D1 --> D2 --> D3
-    E8 --> D4
-```
+<p align="center">
+  <img src="assets/oda-architecture.svg" alt="ODA architecture and methodology flow" width="1280" />
+</p>
 
 ## Market Focus
 

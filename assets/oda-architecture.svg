@@ -1,0 +1,141 @@
+<svg width="1600" height="760" viewBox="0 0 1600 760" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1600" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0D1117"/>
+      <stop offset="1" stop-color="#151B25"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#192131"/>
+      <stop offset="1" stop-color="#111925"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#94D7FF"/>
+      <stop offset="1" stop-color="#648BFF"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+    <filter id="softGlow" x="-35%" y="-35%" width="170%" height="170%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M0,0 L12,6 L0,12 z" fill="#8AB9FF"/>
+    </marker>
+    <style>
+      .title { font: 700 54px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #F2F6FC; letter-spacing: 0.8px; }
+      .subtitle { font: 500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #9CB0C9; }
+      .h { font: 650 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #EAF1FB; }
+      .b { font: 540 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #C3D3E8; }
+      .chip { font: 580 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #D9E7FA; }
+      .stage { font: 560 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #D5E3F6; }
+      .stageStrong { font: 650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #EAF3FF; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="760" rx="28" fill="url(#bg)"/>
+  <rect x="14" y="14" width="1572" height="732" rx="24" fill="none" stroke="#2B3340"/>
+
+  <text x="800" y="86" text-anchor="middle" class="title">ODA Discovery Architecture</text>
+  <text x="800" y="122" text-anchor="middle" class="subtitle">Signal to Decision to Delivery, designed for India-first opportunity discovery</text>
+
+  <!-- Left card -->
+  <g filter="url(#cardShadow)">
+    <rect x="80" y="170" width="360" height="470" rx="24" fill="url(#glass)" stroke="#2D394B"/>
+    <text x="260" y="214" text-anchor="middle" class="h">Signal Layer</text>
+
+    <rect x="114" y="242" width="292" height="52" rx="12" fill="#141D2C" stroke="#2F435D"/>
+    <text x="260" y="274" text-anchor="middle" class="b">Tech and Model Releases</text>
+
+    <rect x="114" y="307" width="292" height="52" rx="12" fill="#141D2C" stroke="#2F435D"/>
+    <text x="260" y="339" text-anchor="middle" class="b">Startup and Ecosystem Signals</text>
+
+    <rect x="114" y="372" width="292" height="52" rx="12" fill="#141D2C" stroke="#2F435D"/>
+    <text x="260" y="404" text-anchor="middle" class="b">India Policy and Regulatory Shifts</text>
+
+    <rect x="114" y="437" width="292" height="52" rx="12" fill="#141D2C" stroke="#2F435D"/>
+    <text x="260" y="469" text-anchor="middle" class="b">Operator Pain and Market Friction</text>
+
+    <rect x="114" y="502" width="292" height="52" rx="12" fill="#141D2C" stroke="#2F435D"/>
+    <text x="260" y="534" text-anchor="middle" class="b">Supply and Execution Indicators</text>
+
+    <rect x="114" y="572" width="292" height="42" rx="21" fill="none" stroke="#3A5374"/>
+    <text x="260" y="598" text-anchor="middle" class="chip">MCP connectors + safe HTTP + cache</text>
+  </g>
+
+  <!-- Center card -->
+  <g filter="url(#cardShadow)">
+    <rect x="500" y="150" width="600" height="510" rx="26" fill="url(#glass)" stroke="#355680"/>
+    <rect x="500" y="150" width="600" height="510" rx="26" fill="none" stroke="url(#accent)" stroke-opacity="0.35"/>
+    <text x="800" y="196" text-anchor="middle" class="h">ODA Intelligence Engine</text>
+
+    <g>
+      <rect x="540" y="230" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="253" text-anchor="middle" class="stage">1. Collect signals</text>
+
+      <rect x="540" y="274" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="297" text-anchor="middle" class="stage">2. Filter against guardrails</text>
+
+      <rect x="540" y="318" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="341" text-anchor="middle" class="stage">3. Synthesize candidate opportunities</text>
+
+      <rect x="540" y="362" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="385" text-anchor="middle" class="stage">4. Feasibility gate</text>
+
+      <rect x="540" y="406" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="429" text-anchor="middle" class="stage">5. Evidence digest + SQS scoring</text>
+
+      <rect x="540" y="450" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="473" text-anchor="middle" class="stage">6. Narrative outputs</text>
+
+      <rect x="540" y="494" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="517" text-anchor="middle" class="stageStrong">7. IC verdict: SHIP / HOLD / KILL</text>
+
+      <rect x="540" y="538" width="520" height="36" rx="10" fill="#16263B" stroke="#355680"/>
+      <text x="800" y="561" text-anchor="middle" class="stage">8. Deduplicate + commit</text>
+    </g>
+
+    <g>
+      <rect x="612" y="596" width="376" height="44" rx="22" fill="url(#accent)" fill-opacity="0.18" stroke="#6EA2FF"/>
+      <text x="800" y="623" text-anchor="middle" class="chip">Decision discipline with traceable evidence</text>
+    </g>
+  </g>
+
+  <!-- Right card -->
+  <g filter="url(#cardShadow)">
+    <rect x="1160" y="170" width="360" height="470" rx="24" fill="url(#glass)" stroke="#2D394B"/>
+    <text x="1340" y="214" text-anchor="middle" class="h">Delivery Layer</text>
+
+    <rect x="1194" y="246" width="292" height="74" rx="14" fill="#141D2C" stroke="#2F435D"/>
+    <text x="1340" y="276" text-anchor="middle" class="b">Output artifacts</text>
+    <text x="1340" y="298" text-anchor="middle" class="chip">brief, evidence, economics, MVP, plan</text>
+
+    <rect x="1194" y="334" width="292" height="66" rx="14" fill="#141D2C" stroke="#2F435D"/>
+    <text x="1340" y="364" text-anchor="middle" class="b">SHIP-only packaging</text>
+    <text x="1340" y="386" text-anchor="middle" class="chip">PDF generation + SES delivery</text>
+
+    <rect x="1194" y="414" width="292" height="66" rx="14" fill="#141D2C" stroke="#2F435D"/>
+    <text x="1340" y="444" text-anchor="middle" class="b">Run metadata</text>
+    <text x="1340" y="466" text-anchor="middle" class="chip">full trace in meta.json</text>
+
+    <rect x="1194" y="494" width="292" height="66" rx="14" fill="#141D2C" stroke="#2F435D"/>
+    <text x="1340" y="524" text-anchor="middle" class="b">Opportunity memory</text>
+    <text x="1340" y="546" text-anchor="middle" class="chip">ledger-backed dedup history</text>
+
+    <rect x="1194" y="576" width="292" height="46" rx="23" fill="none" stroke="#5D89C8"/>
+    <text x="1340" y="605" text-anchor="middle" class="chip">India-first strategic pipeline</text>
+  </g>
+
+  <!-- cinematic connectors -->
+  <g filter="url(#softGlow)">
+    <path d="M440 405 C470 405, 485 405, 500 405" stroke="url(#accent)" stroke-width="3.2" fill="none" marker-end="url(#arrow)"/>
+    <path d="M1100 405 C1125 405, 1140 405, 1160 405" stroke="url(#accent)" stroke-width="3.2" fill="none" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- bottom strip -->
+  <line x1="140" y1="690" x2="1460" y2="690" stroke="#27374D"/>
+  <text x="140" y="724" class="chip">Method: collect -> filter -> synthesize -> validate -> evidence -> score -> dedupe -> deliver</text>
+</svg>
