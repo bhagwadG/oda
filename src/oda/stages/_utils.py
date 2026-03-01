@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Type, TypeVar
+from typing import TYPE_CHECKING, Any, List, Type, TypeVar
 
 if TYPE_CHECKING:
     from oda.pipeline import RunContext  # pragma: no cover
+    from oda.schemas.evidence import EvidencePack  # pragma: no cover
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +51,21 @@ def resolve_model(ctx: "RunContext", stage: str, tier_attr: str) -> str:
             f"Available keys: {list(llm_models.keys())}"
         )
     return llm_models[tier]
+
+
+def serialize_evidence_links(pack: "EvidencePack") -> List[dict]:
+    """Serialize evidence links to a JSON-safe list of dicts for LLM payloads."""
+    return [
+        {
+            "title": lnk.title,
+            "url": lnk.url,
+            "tier": lnk.tier,
+            "source_type": lnk.source_type,
+            "sqs": lnk.sqs,
+            "gist": lnk.gist,
+        }
+        for lnk in pack.links
+    ]
 
 
 def get_client(ctx: "RunContext", stage: str) -> Any:

@@ -59,6 +59,15 @@ class PdfEmailStats(BaseModel):
     email_error: str = ""
 
 
+class DeepSynthesisStats(BaseModel):
+    skipped: bool = True
+    skip_reason: str = ""
+    skip_conditions: list[str] = Field(default_factory=list)
+    confidence_score: int = 0
+    claims_validated: int = 0
+    weaknesses_flagged: int = 0
+
+
 class KilledCandidate(BaseModel):
     id: str
     title: str
@@ -77,6 +86,7 @@ class MetaJson(BaseModel):
     cache_and_fetch_stats: CacheFetchStats = Field(default_factory=CacheFetchStats)
     budget_and_cost: BudgetStats = Field(default_factory=BudgetStats)
     quality_gates: QualityGateResults = Field(default_factory=QualityGateResults)
+    deep_synthesis: DeepSynthesisStats = Field(default_factory=DeepSynthesisStats)
     pdf_and_email: PdfEmailStats = Field(default_factory=PdfEmailStats)
     killed_candidates: list[KilledCandidate] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

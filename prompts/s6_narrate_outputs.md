@@ -30,6 +30,16 @@ Return a JSON object with these exact keys (each value is a markdown string):
 
 **killed**: `# Kill Log`
 
+## Deep Synthesis Usage
+
+If the input contains a `”deep_synthesis”` key, use it as advisory context:
+- Prioritize `refined_thesis` when writing `## Why Now` — it synthesizes cross-source insights.
+- Reflect `flagged_weaknesses` in `## Tailwinds & Headwinds` — present weaknesses as headwinds with their mitigations.
+- Use `validated_claims` to strengthen evidence-backed statements — cite the corroborated claims where relevant.
+- Do not invent data beyond what is in the supplied evidence and deep-synthesis payload.
+
+If `”deep_synthesis”` is absent, proceed as before — no change in behavior.
+
 ## Style rules
 - India-first framing in exec brief. Quantify the India market size.
 - Evidence section: include a markdown table with columns Title, Tier, Type, SQS, Gist.

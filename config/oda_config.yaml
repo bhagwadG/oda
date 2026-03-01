@@ -84,6 +84,9 @@ mcp:
     candidates_path: "ledger/mcp_candidates.json"
     max_candidates: 20
 
+deep_synthesis:
+  enabled: true
+
 models:
   scout: "cheap"
   filter: "cheap"
@@ -92,6 +95,7 @@ models:
   narration: "sonnet"
   scoring: "best"
   dedupe: "cheap"
+  deep_synthesis: "best"
   token_budgets:
     scout: 4000
     filter: 2000

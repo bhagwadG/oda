@@ -9,9 +9,11 @@ from oda.config import OdaConfig
 from oda.llm import LlmClient, LlmUsage
 from oda.schemas.candidate import Candidate
 from oda.schemas.evidence import EvidencePack
+from oda.schemas.deep_synthesis import DeepSynthesisResult
 from oda.schemas.meta import (
     BudgetStats,
     CacheFetchStats,
+    DeepSynthesisStats,
     EvidenceDigestStats,
     KilledCandidate,
     MetaJson,
@@ -26,6 +28,7 @@ from oda.stages.s2_filter import filter_signals
 from oda.stages.s3_synthesize import synthesize_candidates
 from oda.stages.s4_feasibility import check_feasibility
 from oda.stages.s5_evidence import build_evidence_digest
+from oda.stages.s5b_deep_synthesis import deep_synthesize
 from oda.stages.s6_narrate import NarrativeArtifacts, narrate_outputs
 from oda.stages.s7_ic_score import ic_score
 from oda.stages.s8_dedupe import DedupeResult, dedupe_and_commit
@@ -60,10 +63,13 @@ class PipelineResult:
     feasible_candidates: list[Candidate] = field(default_factory=list)
     killed_candidates: list[KilledCandidate] = field(default_factory=list)
     evidence_pack: EvidencePack | None = None
+    deep_synthesis_result: Optional[DeepSynthesisResult] = None
+    deep_synthesis_error: Optional[str] = None
     narrative: NarrativeArtifacts | None = None
     score_result: IcScoreResult | None = None
     dedupe_result: DedupeResult | None = None
     meta: MetaJson | None = None
+    errors: List[str] = field(default_factory=list)
 
 
 def run_pipeline(ctx: RunContext) -> PipelineResult:
@@ -112,8 +118,20 @@ def run_pipeline(ctx: RunContext) -> PipelineResult:
     result.evidence_pack = build_evidence_digest(candidate, ctx)
     log.info(f"[s5] {len(result.evidence_pack.links)} evidence links")
 
+    # Stage 5b: Deep synthesis (config-gated, best-tier, graceful degradation)
+    try:
+        result.deep_synthesis_result = deep_synthesize(candidate, result.evidence_pack, ctx)
+        result.deep_synthesis_error = None
+    except Exception as exc:
+        log.error("[s5b] deep_synthesize failed: %s", exc)
+        result.deep_synthesis_result = None
+        result.deep_synthesis_error = str(exc)
+        result.errors.append(f"deep_synthesis_failed: {exc}")
+
     log.info("[s6] Narrating outputs...")
-    result.narrative = narrate_outputs(candidate, result.evidence_pack, ctx)
+    result.narrative = narrate_outputs(
+        candidate, result.evidence_pack, result.deep_synthesis_result, ctx
+    )
 
     log.info("[s7] IC scoring...")
     result.score_result = ic_score(
@@ -129,6 +147,44 @@ def run_pipeline(ctx: RunContext) -> PipelineResult:
 
     result.meta = _build_meta(ctx, result, halted=False)
     return result
+
+
+def _build_deep_synthesis_stats(
+    ctx: RunContext,
+    result: PipelineResult,
+    halted: bool,
+    pack: Optional[EvidencePack],
+) -> DeepSynthesisStats:
+    """Compute deep synthesis stats for meta.json."""
+    # Precedence order for skip_conditions and skip_reason:
+    # 1. no_evidence_pack  2. disabled  3. execution_error  4. sqs_gate_failed
+    conditions: list[str] = []
+    if halted or pack is None:
+        conditions.append("no_evidence_pack")
+    if not ctx.config.deep_synthesis.enabled:
+        conditions.append("disabled")
+    if result.deep_synthesis_error is not None:
+        conditions.append("execution_error")
+    if pack is not None and not pack.sqs_gate_passed:
+        conditions.append("sqs_gate_failed")
+
+    ds = result.deep_synthesis_result
+    if ds is not None:
+        return DeepSynthesisStats(
+            skipped=False,
+            skip_reason="",
+            skip_conditions=[],
+            confidence_score=ds.confidence_score,
+            claims_validated=len(ds.validated_claims),
+            weaknesses_flagged=len(ds.flagged_weaknesses),
+        )
+
+    skip_reason = conditions[0] if conditions else ""
+    return DeepSynthesisStats(
+        skipped=True,
+        skip_reason=skip_reason,
+        skip_conditions=conditions,
+    )
 
 
 def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJson:
@@ -198,6 +254,9 @@ def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJs
         llm_calls_by_stage=llm_calls_by_stage,
     )
 
+    # Deep synthesis stats
+    deep_synth_stats = _build_deep_synthesis_stats(ctx, result, halted, pack)
+
     # "Skeleton run" warning only applies when using the stub provider
     using_stub = ctx.config.llm.provider == "stub"
     warnings: list[str] = []
@@ -211,15 +270,17 @@ def _build_meta(ctx: RunContext, result: PipelineResult, halted: bool) -> MetaJs
         timezone=ctx.config.app.timezone,
         models={
             stage: getattr(ctx.config.models, stage, "unknown")
-            for stage in ["scout", "filter", "synthesis", "evidence", "narration", "scoring", "dedupe"]
+            for stage in ["scout", "filter", "synthesis", "evidence", "narration", "scoring", "dedupe",
+                          "deep_synthesis"]
         },
         pipeline_results=pipeline_results,
         evidence_digest=evidence_stats,
         cache_and_fetch_stats=cache_stats,
         budget_and_cost=budget_stats,
         quality_gates=quality_gates,
+        deep_synthesis=deep_synth_stats,
         pdf_and_email=PdfEmailStats(pdf_generated=False, email_sent=False),
         killed_candidates=result.killed_candidates,
         warnings=warnings,
-        errors=[],
+        errors=result.errors,
     )

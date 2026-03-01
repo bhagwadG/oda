@@ -5,6 +5,7 @@ from typing import Any
 
 from oda.llm import LlmResult, LlmUsage
 from oda.schemas.candidate import Candidate
+from oda.schemas.deep_synthesis import DeepSynthesisResult, FlaggedWeakness, ValidatedClaim
 from oda.schemas.scoring import IcRubricScores, IcScoreResult
 from oda.schemas.signal import SignalCard
 from oda.stages.s1_collect import SignalList
@@ -88,6 +89,18 @@ def cli_mock_query(*, stage: str, model_name: str,
         "s2_filter": SignalList(signals=[cli_signal()]),
         "s3_synthesize": CandidateList(candidates=[cand]),
         "s4_feasibility": FeasibilityResult(active=[cand], killed=[]),
+        "s5b_deep_synthesis": DeepSynthesisResult(
+            refined_thesis="GST compliance is ripe for AI disruption.",
+            why_now_stress_test="E-invoicing mandate creates urgency.",
+            validated_claims=[
+                ValidatedClaim(claim="63M+ MSMEs in India", supporting_source_urls=[], confidence="high"),
+            ],
+            flagged_weaknesses=[
+                FlaggedWeakness(weakness="ClearTax entrenched", severity="major", mitigation="Target tier-2 cities."),
+            ],
+            confidence_score=72,
+            synthesis_notes="Strong corroboration across sources.",
+        ),
         "s6_narrate": cli_narrative(),
         "s7_ic_score": IcScoreResult(
             candidate_id="cand-001", rubric=rubric,

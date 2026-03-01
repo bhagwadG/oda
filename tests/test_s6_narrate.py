@@ -72,7 +72,7 @@ class TestNarrateOutputs:
         ctx = _make_ctx(tmp_path)
         mock_result = LlmResult(value=_narrative(), usage=_usage())
         with patch.object(LlmClient, "query", return_value=mock_result):
-            result = narrate_outputs(_candidate(), _pack(), ctx)
+            result = narrate_outputs(_candidate(), _pack(), None, ctx)
         assert isinstance(result, NarrativeArtifacts)
         assert "# Executive Brief" in result.exec_brief
 
@@ -80,7 +80,7 @@ class TestNarrateOutputs:
         ctx = _make_ctx(tmp_path)
         mock_result = LlmResult(value=_narrative(), usage=_usage())
         with patch.object(LlmClient, "query", return_value=mock_result):
-            narrate_outputs(_candidate(), _pack(), ctx)
+            narrate_outputs(_candidate(), _pack(), None, ctx)
         assert ctx.llm_usage[0].stage == "s6_narrate"
         assert ctx.llm_usage[0].total_tokens == 80
 
@@ -88,18 +88,43 @@ class TestNarrateOutputs:
         ctx = _make_ctx(tmp_path)
         with patch.object(LlmClient, "query", side_effect=LlmValidationError("bad")):
             with pytest.raises(LlmValidationError):
-                narrate_outputs(_candidate(), _pack(), ctx)
+                narrate_outputs(_candidate(), _pack(), None, ctx)
 
     def test_raises_when_llm_client_none(self, tmp_path):
         ctx = _make_ctx(tmp_path)
         ctx.llm_client = None
         with pytest.raises(RuntimeError, match="llm_client not initialised"):
-            narrate_outputs(_candidate(), _pack(), ctx)
+            narrate_outputs(_candidate(), _pack(), None, ctx)
 
     def test_stub_provider_returns_narrative(self, tmp_path):
         cfg = OdaConfig(llm=LlmConfig(provider="stub", models={"best": "stub"}))
         ctx = RunContext(run_type="digital", run_date="2026-02-27",
                         config=cfg, output_dir=tmp_path)
         ctx.llm_client = LlmClient(cfg.llm)
-        result = narrate_outputs(_candidate(), _pack(), ctx)
+        result = narrate_outputs(_candidate(), _pack(), None, ctx)
         assert isinstance(result, NarrativeArtifacts)
+
+    def test_deep_synthesis_payload_included(self, tmp_path):
+        """When deep_synthesis is not None, user payload includes deep_synthesis key."""
+        import json
+        from oda.schemas.deep_synthesis import DeepSynthesisResult, ValidatedClaim, FlaggedWeakness
+
+        ctx = _make_ctx(tmp_path)
+        ds = DeepSynthesisResult(
+            refined_thesis="Test thesis.",
+            validated_claims=[ValidatedClaim(claim="Claim 1", confidence="high")],
+            flagged_weaknesses=[FlaggedWeakness(weakness="Weak 1", severity="minor")],
+            confidence_score=70,
+        )
+        captured = {}
+
+        def _capture(*, stage, model_name, system, user, response_model):
+            captured["user"] = user
+            return LlmResult(value=_narrative(), usage=_usage())
+
+        with patch.object(LlmClient, "query", side_effect=_capture):
+            narrate_outputs(_candidate(), _pack(), ds, ctx)
+
+        payload = json.loads(captured["user"])
+        assert "deep_synthesis" in payload
+        assert payload["deep_synthesis"]["refined_thesis"] == "Test thesis."

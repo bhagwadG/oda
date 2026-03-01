@@ -113,6 +113,10 @@ class QualityGatesConfig(BaseModel):
     ic_scoring: IcScoringGateConfig = Field(default_factory=IcScoringGateConfig)
 
 
+class DeepSynthesisConfig(BaseModel):
+    enabled: bool = True
+
+
 class ModelsConfig(BaseModel):
     scout: str = "cheap"
     filter: str = "cheap"
@@ -121,6 +125,7 @@ class ModelsConfig(BaseModel):
     narration: str = "best"
     scoring: str = "best"
     dedupe: str = "cheap"
+    deep_synthesis: str = "best"
     token_budgets: dict[str, int] = Field(default_factory=dict)
 
 
@@ -244,6 +249,7 @@ class OdaConfig(BaseModel):
     reference_traversal: ReferenceTraversalConfig = Field(default_factory=ReferenceTraversalConfig)
     corroboration: CorroborationConfig = Field(default_factory=CorroborationConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
+    deep_synthesis: DeepSynthesisConfig = Field(default_factory=DeepSynthesisConfig)
     topics: TopicsConfig = Field(default_factory=TopicsConfig)
     avoid_categories: list[str] = Field(default_factory=lambda: ["developer_productivity"])
 
