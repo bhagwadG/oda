@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Literal, Optional
 
+from oda.checkpointing import CheckpointStore
 from oda.config import OdaConfig
 from oda.llm import LlmClient, LlmUsage
 from oda.schemas.candidate import Candidate
@@ -49,6 +50,8 @@ class RunContext:
     llm_usage: List[LlmUsage] = field(default_factory=list)  # appended by stage functions
     local_mode: bool = False
     focus_areas_override: Optional[List[str]] = None
+    checkpoint_store: Optional[CheckpointStore] = None
+    resume_from_checkpoint: bool = False
 
     @property
     def run_id(self) -> str:
@@ -76,80 +79,190 @@ class PipelineResult:
 
 def run_pipeline(ctx: RunContext) -> PipelineResult:
     result = PipelineResult(ctx=ctx)
+    store = ctx.checkpoint_store
 
     # Initialise shared LLM client once before Stage 1
     ctx.llm_client = LlmClient(ctx.config.llm)
 
-    log.info("[s1] Collecting signals...")
-    result.signals = collect_signals(ctx)
-    log.info(f"[s1] {len(result.signals)} signals collected")
+    s1_ckpt = store.load_stage("s1_collect") if (store and ctx.resume_from_checkpoint) else None
+    if s1_ckpt is not None:
+        result.signals = [SignalCard.model_validate(x) for x in s1_ckpt.get("signals", [])]
+        log.info("[s1] Resumed from checkpoint (%d signals)", len(result.signals))
+    else:
+        log.info("[s1] Collecting signals...")
+        result.signals = collect_signals(ctx)
+        log.info(f"[s1] {len(result.signals)} signals collected")
+        if store:
+            store.save_stage("s1_collect", {"signals": [s.model_dump() for s in result.signals]})
 
-    log.info("[s2] Filtering signals...")
-    result.filtered_signals = filter_signals(result.signals, ctx)
-    log.info(f"[s2] {len(result.filtered_signals)} signals after filter")
+    s2_ckpt = store.load_stage("s2_filter") if (store and ctx.resume_from_checkpoint) else None
+    if s2_ckpt is not None:
+        result.filtered_signals = [SignalCard.model_validate(x) for x in s2_ckpt.get("signals", [])]
+        log.info("[s2] Resumed from checkpoint (%d signals)", len(result.filtered_signals))
+    else:
+        log.info("[s2] Filtering signals...")
+        result.filtered_signals = filter_signals(result.signals, ctx)
+        log.info(f"[s2] {len(result.filtered_signals)} signals after filter")
+        if store:
+            store.save_stage("s2_filter", {"signals": [s.model_dump() for s in result.filtered_signals]})
 
-    log.info("[s3] Synthesizing candidates...")
-    result.candidates = synthesize_candidates(result.filtered_signals, ctx)
-    log.info(f"[s3] {len(result.candidates)} candidates synthesized")
+    s3_ckpt = store.load_stage("s3_synthesize") if (store and ctx.resume_from_checkpoint) else None
+    if s3_ckpt is not None:
+        result.candidates = [Candidate.model_validate(x) for x in s3_ckpt.get("candidates", [])]
+        log.info("[s3] Resumed from checkpoint (%d candidates)", len(result.candidates))
+    else:
+        log.info("[s3] Synthesizing candidates...")
+        result.candidates = synthesize_candidates(result.filtered_signals, ctx)
+        log.info(f"[s3] {len(result.candidates)} candidates synthesized")
+        if store:
+            store.save_stage("s3_synthesize", {"candidates": [c.model_dump() for c in result.candidates]})
 
-    log.info("[s4] Feasibility check...")
-    result.feasible_candidates, result.killed_candidates = check_feasibility(
-        result.candidates, ctx
-    )
-    log.info(
-        f"[s4] {len(result.feasible_candidates)} feasible, "
-        f"{len(result.killed_candidates)} killed"
-    )
+    s4_ckpt = store.load_stage("s4_feasibility") if (store and ctx.resume_from_checkpoint) else None
+    if s4_ckpt is not None:
+        result.feasible_candidates = [
+            Candidate.model_validate(x) for x in s4_ckpt.get("feasible_candidates", [])
+        ]
+        result.killed_candidates = [
+            KilledCandidate.model_validate(x) for x in s4_ckpt.get("killed_candidates", [])
+        ]
+        ckpt_slug = s4_ckpt.get("slug")
+        ckpt_output_dir = s4_ckpt.get("output_dir")
+        if ckpt_slug:
+            ctx.slug = ckpt_slug
+        if ckpt_output_dir:
+            ctx.output_dir = Path(ckpt_output_dir)
+        log.info(
+            "[s4] Resumed from checkpoint (%d feasible, %d killed)",
+            len(result.feasible_candidates),
+            len(result.killed_candidates),
+        )
+    else:
+        log.info("[s4] Feasibility check...")
+        result.feasible_candidates, result.killed_candidates = check_feasibility(
+            result.candidates, ctx
+        )
+        log.info(
+            f"[s4] {len(result.feasible_candidates)} feasible, "
+            f"{len(result.killed_candidates)} killed"
+        )
 
     # Derive slug immediately after Stage 4 so all downstream stages and output
     # paths use the real candidate slug rather than the "pending" placeholder.
     outputs_base = Path(ctx.config.app.outputs_dir)
-    if not result.feasible_candidates:
+    if not result.feasible_candidates and (s4_ckpt is None):
         ctx.slug = "halted"
-        ctx.output_dir = unique_output_dir(outputs_base, ctx.run_date, ctx.run_type, "halted")
+        if ctx.local_mode:
+            ctx.output_dir = outputs_base / f"{ctx.run_date}_{ctx.run_type}_halted"
+        else:
+            ctx.output_dir = unique_output_dir(outputs_base, ctx.run_date, ctx.run_type, "halted")
+    elif result.feasible_candidates and (s4_ckpt is None):
+        candidate = result.feasible_candidates[0]
+        ctx.slug = slugify(candidate.slug or candidate.title)
+        if ctx.local_mode:
+            ctx.output_dir = outputs_base / f"{ctx.run_date}_{ctx.run_type}_{ctx.slug}"
+        else:
+            ctx.output_dir = unique_output_dir(outputs_base, ctx.run_date, ctx.run_type, ctx.slug)
+
+    if store and s4_ckpt is None:
+        store.save_stage(
+            "s4_feasibility",
+            {
+                "feasible_candidates": [c.model_dump() for c in result.feasible_candidates],
+                "killed_candidates": [k.model_dump() for k in result.killed_candidates],
+                "slug": ctx.slug,
+                "output_dir": str(ctx.output_dir),
+            },
+        )
+
+    if not result.feasible_candidates:
         log.warning("[s4] No feasible candidates — pipeline halted.")
         result.meta = _build_meta(ctx, result, halted=True)
         return result
 
     candidate = result.feasible_candidates[0]
-    ctx.slug = slugify(candidate.slug or candidate.title)
-    ctx.output_dir = unique_output_dir(outputs_base, ctx.run_date, ctx.run_type, ctx.slug)
     log.info(f"[s4] slug={ctx.slug!r}  output_dir={ctx.output_dir}")
 
-    log.info(f"[s5] Building evidence digest for: {candidate.title}")
-    result.evidence_pack = build_evidence_digest(candidate, ctx)
-    log.info(f"[s5] {len(result.evidence_pack.links)} evidence links")
-
-    # Stage 5b: Deep synthesis (config-gated, best-tier, graceful degradation)
-    try:
-        result.deep_synthesis_result = deep_synthesize(candidate, result.evidence_pack, ctx)
-        result.deep_synthesis_error = None
-    except Exception as exc:
-        log.error("[s5b] deep_synthesize failed: %s", exc)
-        result.deep_synthesis_result = None
-        result.deep_synthesis_error = str(exc)
-        result.errors.append(f"deep_synthesis_failed: {exc}")
-
-    log.info("[s6] Narrating outputs...")
-    result.narrative = narrate_outputs(
-        candidate, result.evidence_pack, result.deep_synthesis_result, ctx
-    )
-
-    log.info("[s7] IC scoring...")
-    result.score_result = ic_score(
-        result.narrative, result.evidence_pack, candidate, ctx
-    )
-    log.info(
-        f"[s7] Score: {result.score_result.total_score} → {result.score_result.verdict}"
-    )
-
-    if ctx.local_mode:
-        log.info("[s8] Local mode enabled — skipping dedupe history checks.")
-        result.dedupe_result = DedupeResult(candidate_id=candidate.id, status="novel")
+    s5_ckpt = store.load_stage("s5_evidence") if (store and ctx.resume_from_checkpoint) else None
+    if s5_ckpt is not None:
+        result.evidence_pack = EvidencePack.model_validate(s5_ckpt["evidence_pack"])
+        log.info("[s5] Resumed from checkpoint (%d evidence links)", len(result.evidence_pack.links))
     else:
-        log.info("[s8] Dedupe and commit...")
-        result.dedupe_result = dedupe_and_commit(candidate, result.score_result, ctx)
-        log.info(f"[s8] Dedupe status: {result.dedupe_result.status}")
+        log.info(f"[s5] Building evidence digest for: {candidate.title}")
+        result.evidence_pack = build_evidence_digest(candidate, ctx)
+        log.info(f"[s5] {len(result.evidence_pack.links)} evidence links")
+        if store:
+            store.save_stage("s5_evidence", {"evidence_pack": result.evidence_pack.model_dump()})
+
+    s5b_ckpt = store.load_stage("s5b_deep_synthesis") if (store and ctx.resume_from_checkpoint) else None
+    if s5b_ckpt is not None:
+        ds_payload = s5b_ckpt.get("deep_synthesis_result")
+        result.deep_synthesis_result = (
+            DeepSynthesisResult.model_validate(ds_payload) if ds_payload else None
+        )
+        result.deep_synthesis_error = s5b_ckpt.get("deep_synthesis_error")
+        log.info("[s5b] Resumed from checkpoint")
+    else:
+        # Stage 5b: Deep synthesis (config-gated, best-tier, graceful degradation)
+        try:
+            result.deep_synthesis_result = deep_synthesize(candidate, result.evidence_pack, ctx)
+            result.deep_synthesis_error = None
+        except Exception as exc:
+            log.error("[s5b] deep_synthesize failed: %s", exc)
+            result.deep_synthesis_result = None
+            result.deep_synthesis_error = str(exc)
+            result.errors.append(f"deep_synthesis_failed: {exc}")
+        if store:
+            store.save_stage(
+                "s5b_deep_synthesis",
+                {
+                    "deep_synthesis_result": (
+                        result.deep_synthesis_result.model_dump() if result.deep_synthesis_result else None
+                    ),
+                    "deep_synthesis_error": result.deep_synthesis_error,
+                },
+            )
+
+    s6_ckpt = store.load_stage("s6_narrate") if (store and ctx.resume_from_checkpoint) else None
+    if s6_ckpt is not None:
+        result.narrative = NarrativeArtifacts.model_validate(s6_ckpt["narrative"])
+        log.info("[s6] Resumed from checkpoint")
+    else:
+        log.info("[s6] Narrating outputs...")
+        result.narrative = narrate_outputs(
+            candidate, result.evidence_pack, result.deep_synthesis_result, ctx
+        )
+        if store:
+            store.save_stage("s6_narrate", {"narrative": result.narrative.model_dump()})
+
+    s7_ckpt = store.load_stage("s7_ic_score") if (store and ctx.resume_from_checkpoint) else None
+    if s7_ckpt is not None:
+        result.score_result = IcScoreResult.model_validate(s7_ckpt["score_result"])
+        log.info("[s7] Resumed from checkpoint")
+    else:
+        log.info("[s7] IC scoring...")
+        result.score_result = ic_score(
+            result.narrative, result.evidence_pack, candidate, ctx
+        )
+        log.info(
+            f"[s7] Score: {result.score_result.total_score} → {result.score_result.verdict}"
+        )
+        if store:
+            store.save_stage("s7_ic_score", {"score_result": result.score_result.model_dump()})
+
+    s8_ckpt = store.load_stage("s8_dedupe") if (store and ctx.resume_from_checkpoint) else None
+    if s8_ckpt is not None:
+        result.dedupe_result = DedupeResult(**s8_ckpt["dedupe_result"])
+        log.info("[s8] Resumed from checkpoint")
+    else:
+        if ctx.local_mode:
+            log.info("[s8] Local mode enabled — skipping dedupe history checks.")
+            result.dedupe_result = DedupeResult(candidate_id=candidate.id, status="novel")
+        else:
+            log.info("[s8] Dedupe and commit...")
+            result.dedupe_result = dedupe_and_commit(candidate, result.score_result, ctx)
+            log.info(f"[s8] Dedupe status: {result.dedupe_result.status}")
+        if store:
+            store.save_stage("s8_dedupe", {"dedupe_result": result.dedupe_result.__dict__})
 
     result.meta = _build_meta(ctx, result, halted=False)
     return result

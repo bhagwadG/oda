@@ -66,7 +66,7 @@ class TestSynthesizeCandidates:
         mock_result = LlmResult(value=CandidateList(candidates=[_candidate()]), usage=_usage())
         with patch.object(LlmClient, "query", return_value=mock_result):
             synthesize_candidates([_signal()], ctx)
-        assert ctx.llm_usage[0].stage == "s3_synthesize"
+        assert all(u.stage == "s3_synthesize" for u in ctx.llm_usage)
 
     def test_handles_llm_error(self, tmp_path):
         ctx = _make_ctx(tmp_path)
@@ -86,10 +86,10 @@ class TestSynthesizeCandidates:
         from unittest.mock import patch as _patch
 
         ctx = _make_ctx(tmp_path)
-        captured_user = {}
+        captured_users = []
 
         def _capture_query(self, *, stage, model_name, system, user, response_model):
-            captured_user["payload"] = _json.loads(user)
+            captured_users.append(_json.loads(user))
             return LlmResult(
                 value=CandidateList(candidates=[_candidate()]), usage=_usage()
             )
@@ -97,10 +97,46 @@ class TestSynthesizeCandidates:
         with _patch.object(LlmClient, "query", _capture_query):
             synthesize_candidates([_signal()], ctx)
 
-        payload = captured_user["payload"]
-        assert "focus_areas" in payload
-        assert isinstance(payload["focus_areas"], list)
-        assert len(payload["focus_areas"]) >= 10
-        assert "regional_callouts" in payload
-        assert "himachal_pradesh" in payload["regional_callouts"]
-        assert "bangalore" in payload["regional_callouts"]
+        assert len(captured_users) >= 1
+        for payload in captured_users:
+            assert "focus_areas" in payload
+            assert isinstance(payload["focus_areas"], list)
+            assert len(payload["focus_areas"]) >= 10
+            assert "regional_callouts" in payload
+            assert "himachal_pradesh" in payload["regional_callouts"]
+            assert "bangalore" in payload["regional_callouts"]
+
+    def test_batches_and_consolidates_candidates(self, tmp_path):
+        ctx = _make_ctx(tmp_path)
+        ctx.config.run.s3_batch_size = 2
+        ctx.config.run.max_candidates = 3
+        cards = [_signal(), _signal(), _signal(), _signal(), _signal()]
+
+        call_count = {"n": 0}
+
+        def _query(self, *, stage, model_name, system, user, response_model):
+            call_count["n"] += 1
+            i = call_count["n"]
+            return LlmResult(
+                value=CandidateList(candidates=[
+                    Candidate(
+                        id=f"cand-{i}",
+                        title=f"Candidate {i}",
+                        slug=f"candidate-{i}",
+                        opportunity_type="digital",
+                        geography="india",
+                        why_now="x",
+                        buyer="y",
+                        pain_point="z",
+                        wedge="w",
+                        signal_card_ids=["sig-001"],
+                    )
+                ]),
+                usage=_usage(),
+            )
+
+        with patch.object(LlmClient, "query", _query):
+            result = synthesize_candidates(cards, ctx)
+
+        assert call_count["n"] == 3
+        assert len(result) == 3

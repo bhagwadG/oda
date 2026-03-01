@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import urllib.parse
+import urllib.request
 from typing import Any, Callable, List, Optional
 
 from oda.mcp.types import McpItem
@@ -23,8 +24,6 @@ class HackerNewsConnector:
     connector_mode = "seed"
 
     def __init__(self, entry: dict, url_opener: Optional[Callable] = None) -> None:
-        import urllib.request
-
         self._opener: Callable = url_opener or urllib.request.urlopen
         self.allowed_domains: List[str] = entry.get("allowed_domains", [])
         self._api_domains: List[str] = entry.get("api_domains", [])
@@ -54,8 +53,6 @@ class HackerNewsConnector:
                 }
             )
             url = _HN_ALGOLIA_BASE + "?" + params
-
-            import urllib.request
 
             req = urllib.request.Request(
                 url,

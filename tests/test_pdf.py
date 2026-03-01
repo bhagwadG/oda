@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("fpdf", reason="fpdf2 not installed; skipping PDF tests")
+try:
+    import weasyprint  # noqa: F401
+except Exception:
+    pytest.importorskip("fpdf", reason="No PDF backend installed; skipping PDF tests")
 
-from oda.pdf import PdfBuildResult, _strip_md, build_run_pdf  # noqa: E402
+from oda.pdf import PdfBuildResult, build_run_pdf  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -136,18 +139,22 @@ class TestBuildRunPdf:
         )
         assert res.pdf_path.read_bytes()[:4] == b"%PDF"
 
-    def test_no_fpdf2_raises_import_error(self, md_out_dir, monkeypatch):
-        """When fpdf2 is absent, build_run_pdf must raise ImportError."""
+    def test_no_pdf_backend_raises_import_error(self, md_out_dir, monkeypatch):
+        """When no PDF backend is available, build_run_pdf must raise ImportError."""
         import builtins
         real_import = builtins.__import__
 
         def mock_import(name, *args, **kwargs):
             if name == "fpdf":
                 raise ImportError("no module named fpdf")
+            if name == "weasyprint":
+                raise ImportError("no module named weasyprint")
+            if name == "markdown":
+                raise ImportError("no module named markdown")
             return real_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", mock_import)
-        with pytest.raises(ImportError, match="fpdf2 is required"):
+        with pytest.raises(ImportError, match="requires either weasyprint\\+jinja2\\+markdown or fpdf"):
             build_run_pdf(
                 out_dir=md_out_dir,
                 run_id="run-id",
@@ -159,15 +166,8 @@ class TestBuildRunPdf:
             )
 
 
-class TestStripMd:
-    def test_bold_stripped(self):
-        assert "hello world" == _strip_md("**hello world**")
-
-    def test_link_label_preserved(self):
-        assert "click here" == _strip_md("[click here](https://example.com)")
-
-    def test_bullet_preserved(self):
-        assert "- item" == _strip_md("- item")
-
-    def test_blockquote_stripped(self):
-        assert "quote" == _strip_md("> quote")
+class TestPdfModule:
+    def test_result_dataclass(self):
+        from pathlib import Path
+        res = PdfBuildResult(pdf_path=Path("x.pdf"), pages=1, bytes_written=10)
+        assert res.pages == 1

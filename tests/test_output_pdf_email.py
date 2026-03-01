@@ -210,6 +210,35 @@ class TestNonShipRun:
         mock_email.assert_not_called()
         assert result.meta.pdf_and_email.pdf_generated is False
 
+    def test_local_hold_generates_pdf_but_skips_email(self, tmp_path):
+        cfg = _ship_config(tmp_path)
+        ctx = _make_ctx(tmp_path, cfg)
+        ctx.local_mode = True
+        result = PipelineResult(ctx=ctx, narrative=_make_narrative(), meta=_make_meta("HOLD"))
+        fake_pdf = _fake_pdf_result(ctx.output_dir)
+
+        with patch("oda.output.build_run_pdf", return_value=fake_pdf) as mock_pdf, \
+             patch("oda.output.send_run_email_with_pdf") as mock_email:
+            write_run_outputs(result)
+
+        mock_pdf.assert_called_once()
+        mock_email.assert_not_called()
+        assert result.meta.pdf_and_email.pdf_generated is True
+
+    def test_local_kill_skips_pdf_and_email(self, tmp_path):
+        cfg = _ship_config(tmp_path)
+        ctx = _make_ctx(tmp_path, cfg)
+        ctx.local_mode = True
+        result = PipelineResult(ctx=ctx, narrative=_make_narrative(), meta=_make_meta("KILL"))
+
+        with patch("oda.output.build_run_pdf") as mock_pdf, \
+             patch("oda.output.send_run_email_with_pdf") as mock_email:
+            write_run_outputs(result)
+
+        mock_pdf.assert_not_called()
+        mock_email.assert_not_called()
+        assert result.meta.pdf_and_email.pdf_generated is False
+
 
 # ---------------------------------------------------------------------------
 # Config-gating

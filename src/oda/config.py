@@ -37,12 +37,17 @@ class AppConfig(BaseModel):
     timezone: str = "Asia/Kolkata"
     outputs_dir: str = "outputs"
     ledger_path: str = "ledger/ledger.jsonl"
+    state_dir: str = ".oda_state"
     source_store: SourceStoreConfig = Field(default_factory=SourceStoreConfig)
 
 
 class RunConfig(BaseModel):
     max_candidates: int = 3
     max_signal_cards_total: int = 100
+    s1_batch_size: int = 20
+    s2_batch_size: int = 20
+    s3_batch_size: int = 20
+    s3_candidates_per_batch: int = 2
 
 
 class CadenceConfig(BaseModel):
@@ -145,13 +150,15 @@ class McpConfig(BaseModel):
 
 class FetchingConfig(BaseModel):
     per_domain_concurrency: int = 1
-    global_fetch_cap_per_run: int = 45
+    global_fetch_cap_per_run: int = 80
     jitter_seconds_min: int = 3
     jitter_seconds_max: int = 12
     timeout_seconds: int = 20
-    max_retries: int = 3
-    backoff_base_seconds: int = 3
-    domain_cooldown_seconds: int = 300
+    max_retries: int = 2
+    max_retries_403: int = 1
+    backoff_base_seconds: int = 2
+    domain_cooldown_seconds: int = 180
+    domain_403_block_threshold: int = 2
     respect_robots_txt: bool = True
     allow_paywalled_sources: bool = False
     conditional_get: bool = True

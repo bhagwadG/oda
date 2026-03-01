@@ -302,6 +302,20 @@ _DOMAIN_META: Dict[str, Tuple[int, str]] = {
 
 _DEFAULT_META: Tuple[int, str] = (4, "blog")
 
+# Known low-yield / access-constrained domains mapped to safer alternatives.
+# Used to preserve signal coverage when seeds are blocked by robots/403/paywall.
+_SEED_FALLBACKS: Dict[str, List[str]] = {
+    "www.meity.gov.in": ["https://pib.gov.in/", "https://www.startupindia.gov.in/"],
+    "meity.gov.in": ["https://pib.gov.in/", "https://www.startupindia.gov.in/"],
+    "openai.com": ["https://www.anthropic.com/research", "https://hai.stanford.edu/"],
+    "www.livemint.com": ["https://economictimes.indiatimes.com/", "https://www.reuters.com/"],
+    "www.business-standard.com": ["https://economictimes.indiatimes.com/", "https://www.reuters.com/"],
+    "www.moneycontrol.com": ["https://economictimes.indiatimes.com/", "https://www.reuters.com/"],
+    "techcrunch.com": ["https://www.producthunt.com/", "https://news.ycombinator.com/"],
+    "www.crunchbase.com": ["https://www.producthunt.com/", "https://www.ycombinator.com/companies"],
+    "tracxn.com": ["https://www.producthunt.com/", "https://www.ycombinator.com/companies"],
+}
+
 # R4: tier priors used in rank_score = relevance + tier_prior
 _TIER_PRIOR: Dict[int, float] = {1: 0.20, 2: 0.12, 3: 0.10, 4: 0.06, 5: 0.04}
 
@@ -917,6 +931,14 @@ def build_evidence_digest(
     else:
         seeds = _stable_dedupe(geo_seeds + sorted(mcp_seed_urls))
 
+    # Replace known problematic seeds with higher-yield alternatives before fetching.
+    expanded_seeds: List[str] = []
+    for seed in seeds:
+        expanded_seeds.append(seed)
+        dom = _domain_of(seed)
+        expanded_seeds.extend(_SEED_FALLBACKS.get(dom, []))
+    seeds = _stable_dedupe(expanded_seeds)
+
     cand_tokens = _candidate_tokens(candidate)
     log.info("[s5] candidate token sample: %s", sorted(cand_tokens)[:8])
 
@@ -935,6 +957,8 @@ def build_evidence_digest(
     discovered: List[Tuple[float, str, str]] = []  # (rank_score, url, anchor)
 
     for seed_url in seeds:
+        if fetcher.is_domain_blocked(seed_url):
+            continue
         ttl = _ttl_for(seed_url, config)
         result = fetcher.fetch(seed_url, ttl)
         if result is None:
@@ -971,6 +995,8 @@ def build_evidence_digest(
 
         canonical = canonicalize_url(link_url)
         if canonical in seen_canonical_urls:
+            continue
+        if fetcher.is_domain_blocked(link_url):
             continue
 
         ttl = _ttl_for(link_url, config)
@@ -1063,6 +1089,9 @@ def build_evidence_digest(
                 _, _, _, ref_url, anchor = queue.pop(0)
                 ref_canonical = canonicalize_url(ref_url)
                 seen_canonical_urls.add(ref_canonical)
+                if fetcher.is_domain_blocked(ref_url):
+                    refs_skipped_total += 1
+                    continue
 
                 ttl = _ttl_for(ref_url, config)
                 ref_result = fetcher.fetch(ref_url, ttl)

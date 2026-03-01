@@ -48,13 +48,18 @@ def write_run_outputs(result: PipelineResult) -> Path:
     if result.meta:
         config = ctx.config
         halted = result.narrative is None
-        eligible = (
+        decision = result.meta.quality_gates.final_decision
+        eligible_for_pdf = (not halted) and (
+            (decision == "SHIP")
+            or (ctx.local_mode and decision == "HOLD")
+        )
+        eligible_for_email = (
             (not halted)
-            and (result.meta.quality_gates.final_decision == "SHIP")
+            and (decision == "SHIP")
         )
 
-        # 1) PDF — only for SHIP runs
-        if eligible and config.email.pdf_attachment.enabled:
+        # 1) PDF — for SHIP runs and all successful local runs
+        if eligible_for_pdf and config.email.pdf_attachment.enabled:
             try:
                 pdf_res = build_run_pdf(
                     out_dir=out_dir,
@@ -75,7 +80,7 @@ def write_run_outputs(result: PipelineResult) -> Path:
 
         # 2) Email — only if PDF succeeded and SES is configured
         if (
-            eligible
+            eligible_for_email
             and config.email.enabled
             and config.email.to
             and config.email.from_

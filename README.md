@@ -122,7 +122,7 @@ python3 -m oda mcp discover
 - Python CLI (`click`)
 - Typed config/schemas (`pydantic`)
 - Local source cache (`sqlite`)
-- PDF generation (`fpdf2`)
+- PDF generation (`weasyprint` + HTML/CSS templates)
 - Email delivery (`AWS SES`)
 - 231 tests collected (`python3 -m pytest --collect-only -q`)
 

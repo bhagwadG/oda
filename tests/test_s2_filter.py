@@ -48,7 +48,7 @@ class TestFilterSignals:
         mock_result = LlmResult(value=SignalList(signals=[_signal()]), usage=_usage())
         with patch.object(LlmClient, "query", return_value=mock_result):
             filter_signals([_signal()], ctx)
-        assert ctx.llm_usage[0].stage == "s2_filter"
+        assert all(u.stage == "s2_filter" for u in ctx.llm_usage)
 
     def test_handles_llm_error(self, tmp_path):
         ctx = _make_ctx(tmp_path)
@@ -69,3 +69,25 @@ class TestFilterSignals:
         ctx.llm_client = LlmClient(cfg.llm)
         result = filter_signals([_signal()], ctx)
         assert isinstance(result, list)
+
+    def test_batches_and_merges(self, tmp_path):
+        ctx = _make_ctx(tmp_path)
+        ctx.config.run.s2_batch_size = 2
+        cards = [
+            SignalCard(
+                id=f"sig-{i}",
+                title=f"T{i}",
+                source_url=f"https://x.com/{i}",
+                source_tier=1 if i % 2 else 2,
+                source_type="news",
+                geography="india" if i % 2 else "global",
+                signal_class="market_pain",
+                summary="A signal.",
+            )
+            for i in range(5)
+        ]
+        mock_result = LlmResult(value=SignalList(signals=[_signal()]), usage=_usage())
+        with patch.object(LlmClient, "query", return_value=mock_result) as mock_query:
+            result = filter_signals(cards, ctx)
+        assert mock_query.call_count == 3
+        assert len(result) == 1

@@ -197,6 +197,8 @@ class SafeFetcher:
         self._fetch_count: int = 0
         self._domain_last_fetch: Dict[str, float] = {}
         self._domain_cooldown_until: Dict[str, float] = {}
+        self._domain_403_counts: Dict[str, int] = {}
+        self._blocked_domains: set[str] = set()
         # robots: domain -> RobotFileParser (already read)
         self._robots: Dict[str, urllib.robotparser.RobotFileParser] = {}
         # per-domain fetch count for stats
@@ -209,6 +211,9 @@ class SafeFetcher:
     @property
     def fetch_count(self) -> int:
         return self._fetch_count
+
+    def is_domain_blocked(self, url: str) -> bool:
+        return self._domain_of(url) in self._blocked_domains
 
     def fetch(self, url: str, ttl: int) -> Optional[FetchResult]:
         """Fetch ``url``, honouring the cache TTL.
@@ -242,6 +247,9 @@ class SafeFetcher:
 
         # --- domain cooldown ---
         now = time.time()
+        if domain in self._blocked_domains:
+            log.info("[fetch] domain %s blocked for this run after repeated 403; skipping %s", domain, url)
+            return None
         if now < self._domain_cooldown_until.get(domain, 0):
             log.info("[fetch] domain %s in cooldown; skipping %s", domain, url)
             return None
@@ -332,9 +340,24 @@ class SafeFetcher:
                     self._domain_cooldown_until[domain] = (
                         time.time() + self.config.domain_cooldown_seconds
                     )
+                    if exc.code == 403:
+                        count = self._domain_403_counts.get(domain, 0) + 1
+                        self._domain_403_counts[domain] = count
+                        if count >= self.config.domain_403_block_threshold:
+                            self._blocked_domains.add(domain)
+                            log.warning(
+                                "[fetch] domain %s reached 403 threshold=%d; blocking for rest of run",
+                                domain,
+                                self.config.domain_403_block_threshold,
+                            )
                     self._sleep(backoff)
                     attempt += 1
-                    continue
+                    retry_cap = (
+                        self.config.max_retries_403 if exc.code == 403 else self.config.max_retries
+                    )
+                    if attempt <= retry_cap:
+                        continue
+                    return None
                 log.warning("[fetch] HTTP %d on %s", exc.code, url)
                 return None
             except Exception as exc:

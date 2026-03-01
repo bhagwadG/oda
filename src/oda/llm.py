@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, Generic, List, Optional, Tuple, Type, TypeVar
 
@@ -123,6 +124,34 @@ def _schema_hint(response_model: Type[Any]) -> str:
     )
 
 
+def _normalize_json_payload(raw: str) -> str:
+    """Normalize common LLM wrappers around JSON (markdown fences, prose)."""
+    text = raw.strip()
+    if not text:
+        return text
+
+    # Handle fenced payloads:
+    # ```json
+    # {...}
+    # ```
+    fence_match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        text = fence_match.group(1).strip()
+
+    # If model returned prose plus JSON, keep only the first JSON object/array.
+    first_obj = text.find("{")
+    first_arr = text.find("[")
+    starts = [idx for idx in (first_obj, first_arr) if idx != -1]
+    if starts:
+        start = min(starts)
+        end_obj = text.rfind("}")
+        end_arr = text.rfind("]")
+        end = max(end_obj, end_arr)
+        if end > start:
+            text = text[start : end + 1].strip()
+    return text
+
+
 # ---------------------------------------------------------------------------
 # LlmClient
 # ---------------------------------------------------------------------------
@@ -188,8 +217,9 @@ class LlmClient:
             raw, in_t, out_t = self._call_provider_api(model_name, messages)
             total_in += in_t
             total_out += out_t
+            candidate_json = _normalize_json_payload(raw)
             try:
-                value = response_model.model_validate_json(raw)
+                value = response_model.model_validate_json(candidate_json)
                 usage = LlmUsage(
                     stage=stage,
                     provider=self.config.provider,
@@ -321,7 +351,7 @@ class LlmClient:
 
         resp = client.messages.create(
             model=model_name,
-            max_tokens=4096,
+            max_tokens=8192,
             temperature=0.0,
             system="\n\n".join(sys_parts) if sys_parts else "",
             messages=turn_messages,  # type: ignore[arg-type]

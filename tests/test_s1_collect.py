@@ -52,8 +52,8 @@ class TestCollectSignals:
         )
         with patch.object(LlmClient, "query", return_value=mock_result):
             collect_signals(ctx)
-        assert len(ctx.llm_usage) == 1
-        assert ctx.llm_usage[0].total_tokens == 10
+        assert len(ctx.llm_usage) >= 1
+        assert all(u.total_tokens == 10 for u in ctx.llm_usage)
 
     def test_handles_llm_error(self, tmp_path):
         ctx = _make_ctx(tmp_path)
@@ -88,21 +88,53 @@ class TestCollectSignals:
         """The LLM user payload includes focus_areas and regional_callouts."""
         import json as _json
         ctx = _make_ctx(tmp_path)
-        captured_user = {}
-        original_query = LlmClient.query
+        captured_users = []
 
         def _capture_query(self, *, stage, model_name, system, user, response_model):
-            captured_user["payload"] = _json.loads(user)
+            captured_users.append(_json.loads(user))
             expected = SignalList(signals=[_signal()])
             return LlmResult(value=expected, usage=_mock_usage(stage))
 
         with patch.object(LlmClient, "query", _capture_query):
             collect_signals(ctx)
 
-        payload = captured_user["payload"]
-        assert "focus_areas" in payload
-        assert isinstance(payload["focus_areas"], list)
-        assert len(payload["focus_areas"]) >= 10
-        assert "regional_callouts" in payload
-        assert "himachal_pradesh" in payload["regional_callouts"]
-        assert "bangalore" in payload["regional_callouts"]
+        assert len(captured_users) >= 1
+        for payload in captured_users:
+            assert "focus_areas" in payload
+            assert isinstance(payload["focus_areas"], list)
+            assert len(payload["focus_areas"]) >= 10
+            assert "regional_callouts" in payload
+            assert "himachal_pradesh" in payload["regional_callouts"]
+            assert "bangalore" in payload["regional_callouts"]
+
+    def test_batches_with_size_20_and_consolidates(self, tmp_path):
+        import json as _json
+        ctx = _make_ctx(tmp_path)
+        ctx.config.run.max_signal_cards_total = 45
+        ctx.config.run.s1_batch_size = 20
+
+        batch_sizes = []
+        call_num = {"n": 0}
+
+        def _query(self, *, stage, model_name, system, user, response_model):
+            payload = _json.loads(user)
+            batch_sizes.append(payload["max_signal_cards"])
+            call_num["n"] += 1
+            i = call_num["n"]
+            sig = SignalCard(
+                id=f"sig-{i}",
+                title=f"Signal {i}",
+                source_url=f"https://example.com/{i}",
+                source_tier=1,
+                source_type="news",
+                geography="india",
+                signal_class="market_pain",
+                summary="x",
+            )
+            return LlmResult(value=SignalList(signals=[sig]), usage=_mock_usage(stage))
+
+        with patch.object(LlmClient, "query", _query):
+            result = collect_signals(ctx)
+
+        assert batch_sizes == [20, 20, 20]
+        assert len(result) == 3

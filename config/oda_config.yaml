@@ -7,6 +7,7 @@ app:
   timezone: "America/New_York"
   outputs_dir: "outputs"
   ledger_path: "ledger/ledger.jsonl"
+  state_dir: ".oda_state"
   source_store:
     type: "sqlite"
     path: "ledger/sources.sqlite"
@@ -14,6 +15,10 @@ app:
 run:
   max_candidates: 3
   max_signal_cards_total: 100
+  s1_batch_size: 20
+  s2_batch_size: 20
+  s3_batch_size: 20
+  s3_candidates_per_batch: 2
 
 cadence:
   scheduled_day: "friday"
@@ -151,13 +156,15 @@ source_quality_scoring:
 
 fetching:
   per_domain_concurrency: 1
-  global_fetch_cap_per_run: 45
+  global_fetch_cap_per_run: 80
   jitter_seconds_min: 3
   jitter_seconds_max: 12
   timeout_seconds: 20
-  max_retries: 3
-  backoff_base_seconds: 3
-  domain_cooldown_seconds: 300
+  max_retries: 2
+  max_retries_403: 1
+  backoff_base_seconds: 2
+  domain_cooldown_seconds: 180
+  domain_403_block_threshold: 2
   respect_robots_txt: true
   allow_paywalled_sources: false
   prefer_rss_when_available: true

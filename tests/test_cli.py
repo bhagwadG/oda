@@ -83,6 +83,7 @@ def _write_test_config(tmp_path: Path) -> Path:
     outputs_dir = tmp_path / "outputs"
     ledger_path = tmp_path / "ledger" / "ledger.jsonl"
     sources_db = tmp_path / "ledger" / "sources.sqlite"
+    state_dir = tmp_path / ".oda_state"
 
     config_path.write_text(
         "\n".join(
@@ -90,6 +91,7 @@ def _write_test_config(tmp_path: Path) -> Path:
                 "app:",
                 f"  outputs_dir: {outputs_dir}",
                 f"  ledger_path: {ledger_path}",
+                f"  state_dir: {state_dir}",
                 "  source_store:",
                 f"    path: {sources_db}",
                 "llm:",
@@ -265,6 +267,8 @@ def test_help_includes_local_and_focus_options() -> None:
     assert "--focus-area" in result.output
     assert "--list-focus-areas" in result.output
     assert "--date" in result.output
+    assert "--resume" in result.output
+    assert "--clean-state" in result.output
 
 
 def test_list_focus_areas_prints_options(tmp_path: Path) -> None:
@@ -306,3 +310,86 @@ def test_local_run_skips_ledger_persistence(tmp_path: Path) -> None:
     assert out_dir.exists()
     assert (out_dir / "meta.json").exists()
     assert not (tmp_path / "ledger" / "ledger.jsonl").exists()
+    state_root = tmp_path / ".oda_state"
+    # Local mode clears checkpoints after successful completion.
+    assert not state_root.exists() or not any(state_root.iterdir())
+
+
+def test_local_run_reuses_single_output_directory(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+
+    result1 = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--local", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result1.exit_code == 0
+    out_line1 = next(line for line in result1.output.splitlines() if "Run complete. Outputs:" in line)
+    out_dir1 = Path(out_line1.split("Outputs: ")[1].strip())
+    assert out_dir1.exists()
+
+    result2 = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--local", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result2.exit_code == 0
+    out_line2 = next(line for line in result2.output.splitlines() if "Run complete. Outputs:" in line)
+    out_dir2 = Path(out_line2.split("Outputs: ")[1].strip())
+    assert out_dir2.exists()
+
+    assert out_dir1 == out_dir2
+
+    all_digital_dirs = sorted((tmp_path / "outputs").glob("*_digital_*"))
+    assert len(all_digital_dirs) == 1
+    assert all_digital_dirs[0] == out_dir1
+
+
+def test_resume_without_checkpoint_starts_fresh(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--local", "--resume", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "No checkpoint found at:" in result.output
+
+
+def test_clean_state_option(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    state_dir = tmp_path / ".oda_state" / "dummy"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "x.txt").write_text("x", encoding="utf-8")
+
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--local", "--clean-state", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "State cleaned:" in result.output
+
+
+def test_failed_run_cleans_partial_output_dir(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+
+    def _boom(ctx):
+        ctx.output_dir.mkdir(parents=True, exist_ok=True)
+        (ctx.output_dir / "partial.txt").write_text("x", encoding="utf-8")
+        raise RuntimeError("boom")
+
+    with patch("oda.cli.run_pipeline", side_effect=_boom):
+        result = runner.invoke(
+            cli,
+            ["run", "--type", "digital", "--config", str(config_path)],
+        )
+
+    assert result.exit_code != 0
+    outputs_dir = tmp_path / "outputs"
+    # Failed run must not leave behind partial output directories.
+    assert not outputs_dir.exists() or not any(outputs_dir.iterdir())

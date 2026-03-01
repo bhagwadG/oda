@@ -15,6 +15,7 @@ from oda.llm import (
     LlmUsage,
     LlmValidationError,
     _default_for_annotation,
+    _normalize_json_payload,
     _stub_instance,
 )
 from oda.schemas.scoring import IcRubricScores, IcScoreResult
@@ -236,6 +237,29 @@ class TestRealProvider:
         # The correction message should mention validation
         last_user_msg = calls_made[1][-1]["content"]
         assert "validation" in last_user_msg.lower() or "Validation" in last_user_msg
+
+    def test_accepts_markdown_fenced_json(self):
+        client = self._make_client()
+        fenced = "```json\n" + self._valid_json() + "\n```"
+        with patch.object(client, "_call_provider_api", return_value=(fenced, 5, 5)):
+            result = client.query(
+                stage="t1",
+                model_name="gpt-4o-mini",
+                system="sys",
+                user="{}",
+                response_model=_Wrapper,
+            )
+        assert result.value.label == "ok"
+
+
+class TestNormalizeJsonPayload:
+    def test_strip_json_fences(self):
+        raw = "```json\n{\"a\":1}\n```"
+        assert _normalize_json_payload(raw) == "{\"a\":1}"
+
+    def test_strip_prose_wrapper(self):
+        raw = "Here is the JSON:\n{\"a\":1,\"b\":2}\nThanks."
+        assert _normalize_json_payload(raw) == "{\"a\":1,\"b\":2}"
 
 
 # ---------------------------------------------------------------------------
