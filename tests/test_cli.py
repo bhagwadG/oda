@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -237,60 +238,71 @@ def test_collision_creates_suffix(tmp_path: Path) -> None:
 
 
 class TestDetectScheduledType:
-    """Tests for Thursday alternation logic in _detect_scheduled_type."""
+    """Tests for Friday cadence with D,D,P weekly pattern."""
 
-    def test_thursday_odd_week_returns_digital(self):
-        """Thursday in an odd ISO week → digital."""
-        from datetime import datetime
-        from unittest.mock import patch as _patch
-
+    def test_friday_week_0_returns_digital(self):
         config = OdaConfig()
-        # ISO week 1 is odd → digital
-        fake_now = datetime(2026, 1, 1, 10, 0, 0)  # 2026-01-01 is Thursday, ISO week 1
-        with _patch("oda.cli.datetime") as mock_dt:
-            mock_dt.now.return_value = fake_now
-            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = _detect_scheduled_type(config)
-        assert result == "digital"
+        assert _detect_scheduled_type(config, today=date(2026, 1, 2)) == "digital"
 
-    def test_thursday_even_week_returns_physical(self):
-        """Thursday in an even ISO week → physical."""
-        from datetime import datetime
-        from unittest.mock import patch as _patch
-
+    def test_friday_week_1_returns_digital(self):
         config = OdaConfig()
-        # ISO week 2 is even → physical
-        fake_now = datetime(2026, 1, 8, 10, 0, 0)  # 2026-01-08 is Thursday, ISO week 2
-        with _patch("oda.cli.datetime") as mock_dt:
-            mock_dt.now.return_value = fake_now
-            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = _detect_scheduled_type(config)
-        assert result == "physical"
+        assert _detect_scheduled_type(config, today=date(2026, 1, 9)) == "digital"
 
-    def test_monday_always_digital(self):
-        """Monday returns digital regardless of ISO week parity."""
-        from datetime import datetime
-        from unittest.mock import patch as _patch
-
+    def test_friday_week_2_returns_physical(self):
         config = OdaConfig()
-        # 2026-01-05 is Monday, ISO week 2 (even)
-        fake_now = datetime(2026, 1, 5, 10, 0, 0)
-        with _patch("oda.cli.datetime") as mock_dt:
-            mock_dt.now.return_value = fake_now
-            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = _detect_scheduled_type(config)
-        assert result == "digital"
+        assert _detect_scheduled_type(config, today=date(2026, 1, 16)) == "physical"
 
     def test_non_scheduled_day_returns_none(self):
-        """A non-scheduled day (Tuesday) returns None."""
-        from datetime import datetime
-        from unittest.mock import patch as _patch
-
         config = OdaConfig()
-        # 2026-01-06 is Tuesday
-        fake_now = datetime(2026, 1, 6, 10, 0, 0)
-        with _patch("oda.cli.datetime") as mock_dt:
-            mock_dt.now.return_value = fake_now
-            mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
-            result = _detect_scheduled_type(config)
-        assert result is None
+        assert _detect_scheduled_type(config, today=date(2026, 1, 13)) is None
+
+
+def test_help_includes_local_and_focus_options() -> None:
+    runner = CliRunner()
+    result = runner.invoke(cli, ["run", "--help"])
+    assert result.exit_code == 0
+    assert "--local" in result.output
+    assert "--focus-area" in result.output
+    assert "--list-focus-areas" in result.output
+    assert "--date" in result.output
+
+
+def test_list_focus_areas_prints_options(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["run", "--list-focus-areas", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    assert "Available focus areas:" in result.output
+    assert "agriculture" in result.output
+
+
+def test_invalid_focus_area_fails_with_help_message(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--focus-area", "not-a-real-area", "--config", str(config_path)],
+    )
+    assert result.exit_code != 0
+    assert "Unknown --focus-area value(s)" in result.output
+    assert "--list-focus-areas" in result.output
+
+
+def test_local_run_skips_ledger_persistence(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--local", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    out_line = next(line for line in result.output.splitlines() if "Run complete. Outputs:" in line)
+    out_dir = Path(out_line.split("Outputs: ")[1].strip())
+    assert out_dir.exists()
+    assert (out_dir / "meta.json").exists()
+    assert not (tmp_path / "ledger" / "ledger.jsonl").exists()

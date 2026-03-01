@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -24,28 +25,49 @@ log = logging.getLogger("oda")
 WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
-def _detect_scheduled_type(config: OdaConfig) -> Literal["digital", "physical"] | None:
-    """Return run type for today based on cadence config, or None if not a scheduled day.
-
-    For Thursday: alternates digital (odd ISO weeks) / physical (even ISO weeks).
-    All other scheduled days use the type from config directly.
-    """
+def _today_in_config_tz(config: OdaConfig) -> date:
     tz = ZoneInfo(config.app.timezone)
-    now = datetime.now(tz)
-    today_name = WEEKDAY_NAMES[now.weekday()]
-    scheduled = config.cadence.scheduled_days
-    run_type = scheduled.get(today_name)
-    if run_type not in ("digital", "physical"):
+    return datetime.now(tz).date()
+
+
+def _parse_run_date(run_date: str) -> date:
+    try:
+        return date.fromisoformat(run_date)
+    except ValueError as exc:
+        raise click.UsageError("--date must be in YYYY-MM-DD format.") from exc
+
+
+def _detect_scheduled_type(config: OdaConfig, today: date | None = None) -> Literal["digital", "physical"] | None:
+    """Return run type for local-today based on configured weekday and D,D,P pattern."""
+    if today is None:
+        today = _today_in_config_tz(config)
+
+    scheduled_day = config.cadence.scheduled_day.strip().lower()
+    if scheduled_day not in WEEKDAY_NAMES:
+        log.error("Invalid cadence.scheduled_day=%r; must be weekday name.", scheduled_day)
         return None
 
-    # Thursday alternation: odd ISO week → digital, even → physical
-    if today_name == "thursday":
-        iso_week = now.isocalendar()[1]
-        if iso_week % 2 == 1:
-            return "digital"
-        return "physical"
+    today_name = WEEKDAY_NAMES[today.weekday()]
+    if today_name != scheduled_day:
+        return None
 
-    return run_type  # type: ignore[return-value]
+    pattern = [p.strip().lower() for p in config.cadence.pattern if p.strip()]
+    if not pattern:
+        pattern = ["digital", "digital", "physical"]
+    if any(p not in ("digital", "physical") for p in pattern):
+        log.error("Invalid cadence.pattern=%r; only digital|physical allowed.", pattern)
+        return None
+
+    try:
+        anchor = date.fromisoformat(config.cadence.pattern_anchor_date)
+    except ValueError:
+        log.error(
+            "Invalid cadence.pattern_anchor_date=%r; expected YYYY-MM-DD.",
+            config.cadence.pattern_anchor_date,
+        )
+        return None
+    weeks_since_anchor = (today - anchor).days // 7
+    return pattern[weeks_since_anchor % len(pattern)]  # type: ignore[return-value]
 
 
 def _make_output_dir(config: OdaConfig, run_type: str, run_date: str, slug: str) -> Path:
@@ -79,63 +101,135 @@ def cli() -> None:
     default=None,
     help="Path to config YAML (default: config/oda_config.yaml).",
 )
-def run_command(run_type: str | None, scheduled: bool, config_path: str | None) -> None:
+@click.option(
+    "--date",
+    "run_date_override",
+    default=None,
+    help="Optional run date override (YYYY-MM-DD). Defaults to today in app timezone.",
+)
+@click.option(
+    "--focus-area",
+    "focus_areas_override",
+    multiple=True,
+    help="Override focus area for this run. Repeat the flag to set multiple areas.",
+)
+@click.option(
+    "--list-focus-areas",
+    is_flag=True,
+    default=False,
+    help="Print available configured focus areas and exit.",
+)
+@click.option(
+    "--local",
+    is_flag=True,
+    default=False,
+    help="Local stateless mode: no ledger persistence, no dedupe history, no AWS delivery.",
+)
+def run_command(
+    run_type: str | None,
+    scheduled: bool,
+    config_path: str | None,
+    run_date_override: str | None,
+    focus_areas_override: tuple[str, ...],
+    list_focus_areas: bool,
+    local: bool,
+) -> None:
     """Run the ODA pipeline."""
-    if run_type and scheduled:
-        raise click.UsageError("--type and --scheduled are mutually exclusive.")
-    if not run_type and not scheduled:
-        raise click.UsageError("Provide either --type [digital|physical] or --scheduled.")
-
     config = load_config(config_path)
 
+    if list_focus_areas:
+        click.echo("Available focus areas:")
+        for area in config.focus_areas:
+            click.echo(f"- {area}")
+        return
+
+    if run_type and scheduled:
+        raise click.UsageError("--type and --scheduled are mutually exclusive.")
+    if local and scheduled:
+        raise click.UsageError("--local and --scheduled are mutually exclusive.")
+    if not run_type and not scheduled:
+        raise click.UsageError("Provide either --type [digital|physical] or --scheduled.")
+    if run_date_override:
+        _parse_run_date(run_date_override)
+
+    selected_focus_areas = [a.strip() for a in focus_areas_override if a.strip()]
+    if selected_focus_areas:
+        allowed = set(config.focus_areas)
+        invalid = [a for a in selected_focus_areas if a not in allowed]
+        if invalid:
+            raise click.UsageError(
+                "Unknown --focus-area value(s): "
+                + ", ".join(invalid)
+                + ". Run with --list-focus-areas to see valid options."
+            )
+
+    config_for_run = config.model_copy(deep=True)
+    local_state_dir: tempfile.TemporaryDirectory[str] | None = None
+    if local:
+        config_for_run.email.enabled = False
+        config_for_run.aws.ses.enabled = False
+        local_state_dir = tempfile.TemporaryDirectory(prefix="oda_local_state_")
+        local_root = Path(local_state_dir.name)
+        config_for_run.app.ledger_path = str(local_root / "ledger.jsonl")
+        config_for_run.app.source_store.path = str(local_root / "sources.sqlite")
+
     if scheduled:
-        detected = _detect_scheduled_type(config)
+        run_date = _parse_run_date(run_date_override) if run_date_override else _today_in_config_tz(config_for_run)
+        detected = _detect_scheduled_type(config_for_run, today=run_date)
         if detected is None:
             click.echo("Today is not a scheduled run day. Exiting.")
             sys.exit(0)
         run_type = detected
         log.info(f"Scheduled run detected: type={run_type}")
+    else:
+        run_date = _parse_run_date(run_date_override) if run_date_override else _today_in_config_tz(config_for_run)
 
-    run_date = date.today().isoformat()
+    run_date_str = run_date.isoformat()
 
     # Bootstrap context with a placeholder slug; pipeline.py overwrites
     # ctx.slug and ctx.output_dir after Stage 4 selects the shipped candidate.
-    placeholder_dir = _make_output_dir(config, run_type, run_date, "pending")
+    placeholder_dir = _make_output_dir(config_for_run, run_type, run_date_str, "pending")
 
     ctx = RunContext(
         run_type=run_type,  # type: ignore[arg-type]
-        run_date=run_date,
-        config=config,
+        run_date=run_date_str,
+        config=config_for_run,
         output_dir=placeholder_dir,
         slug="pending",
+        local_mode=local,
+        focus_areas_override=selected_focus_areas or None,
     )
 
-    log.info(f"Starting ODA run: type={run_type} date={run_date}")
-    result = run_pipeline(ctx)
-    # ctx.slug and ctx.output_dir are now final (set by pipeline after Stage 4)
+    log.info(f"Starting ODA run: type={run_type} date={run_date_str}")
+    try:
+        result = run_pipeline(ctx)
+        # ctx.slug and ctx.output_dir are now final (set by pipeline after Stage 4)
 
-    out_path = write_run_outputs(result)
-    click.echo(f"Run complete. Outputs: {out_path}")
+        out_path = write_run_outputs(result)
+        click.echo(f"Run complete. Outputs: {out_path}")
 
-    # Append ledger entry — run_id uses the final directory name (may have -2 suffix);
-    # candidate_slug is the base slug without any collision suffix.
-    if result.meta:
-        meta = result.meta
-        entry = LedgerEntry(
-            run_id=ctx.run_id,
-            run_date=meta.run_date,
-            run_type=meta.run_type,
-            candidate_id=meta.pipeline_results.candidate_shipped_id,
-            candidate_title=meta.pipeline_results.candidate_shipped_title,
-            candidate_slug=ctx.slug,
-            ic_verdict=meta.quality_gates.ic_verdict,
-            ic_score=meta.quality_gates.ic_score,
-            dedupe_status=meta.quality_gates.dedupe_result,
-            output_dir=str(out_path),
-            warnings=meta.warnings,
-        )
-        ledger_path = Path(config.app.ledger_path)
-        append_ledger(entry, ledger_path)
+        # Append ledger entry — run_id uses the final directory name (may have -2 suffix);
+        # candidate_slug is the base slug without any collision suffix.
+        if result.meta and not local:
+            meta = result.meta
+            entry = LedgerEntry(
+                run_id=ctx.run_id,
+                run_date=meta.run_date,
+                run_type=meta.run_type,
+                candidate_id=meta.pipeline_results.candidate_shipped_id,
+                candidate_title=meta.pipeline_results.candidate_shipped_title,
+                candidate_slug=ctx.slug,
+                ic_verdict=meta.quality_gates.ic_verdict,
+                ic_score=meta.quality_gates.ic_score,
+                dedupe_status=meta.quality_gates.dedupe_result,
+                output_dir=str(out_path),
+                warnings=meta.warnings,
+            )
+            ledger_path = Path(config_for_run.app.ledger_path)
+            append_ledger(entry, ledger_path)
+    finally:
+        if local_state_dir is not None:
+            local_state_dir.cleanup()
 
 
 @cli.group("mcp")

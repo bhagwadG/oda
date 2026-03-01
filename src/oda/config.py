@@ -46,13 +46,10 @@ class RunConfig(BaseModel):
 
 
 class CadenceConfig(BaseModel):
-    scheduled_days: dict[str, str] = Field(
-        default_factory=lambda: {
-            "monday": "digital",
-            "thursday": "digital",
-        }
-    )
+    scheduled_day: str = "friday"
     run_time_local: str = "09:02"
+    pattern: list[str] = Field(default_factory=lambda: ["digital", "digital", "physical"])
+    pattern_anchor_date: str = "2026-01-02"  # Friday anchor for week index math
 
 
 class PdfAttachmentConfig(BaseModel):

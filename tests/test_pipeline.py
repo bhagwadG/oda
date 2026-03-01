@@ -443,3 +443,27 @@ class TestFullPipelineWithMockedLlm:
         meta = json.loads((out_dir / "meta.json").read_text())
         # On success path there should be no errors
         assert meta["errors"] == []
+
+    def test_local_mode_skips_stage8_dedupe(self, tmp_path):
+        cfg = OdaConfig(
+            llm=LlmConfig(provider="openai", models={"cheap": "gpt-4o-mini",
+                                                      "medium": "gpt-4o",
+                                                      "best": "gpt-4o"}),
+        )
+        cfg.app.outputs_dir = str(tmp_path / "outputs")
+        output_dir = tmp_path / "outputs" / "placeholder"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        ctx = RunContext(
+            run_type="digital",
+            run_date="2026-02-27",
+            config=cfg,
+            output_dir=output_dir,
+            local_mode=True,
+        )
+        with patch.object(LlmClient, "query", side_effect=_mock_query_fn), \
+             patch("oda.pipeline.dedupe_and_commit") as mock_dedupe:
+            result = run_pipeline(ctx)
+
+        mock_dedupe.assert_not_called()
+        assert result.dedupe_result is not None
+        assert result.dedupe_result.status == "novel"

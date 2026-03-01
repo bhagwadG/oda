@@ -92,14 +92,14 @@ variable "email_to_csv"    {}   # comma-separated recipients, e.g. "a@b.com,c@d.
 ```hcl
 variable "image_tag"              { default = "latest" }
 variable "s3_prefix"              { default = "oda/outputs" }
-variable "schedule_expression"    { default = "cron(2 9 ? * MON,THU *)" }  # Mon + Thu 09:02 IST
-variable "schedule_timezone"      { default = "Asia/Kolkata" }              # avoid DST drift
+variable "schedule_expression"    { default = "cron(2 9 ? * FRI *)" }       # Friday 09:02 local scheduler time
+variable "schedule_timezone"      { default = "America/New_York" }           # required for 9:02 AM ET correctness
 variable "task_cpu"               { default = "512" }
 variable "task_memory"            { default = "1024" }
 variable "log_retention_days"     { default = 30 }
 ```
 
-> Cadence must remain aligned across Terraform schedule and app config (`cadence.scheduled_days` + timezone).  
+> Cadence must remain aligned across Terraform schedule and app config (`cadence.scheduled_day` + `cadence.pattern` + timezone).  
 > If one changes, update the other in the same change set.
 
 ### 5C) ecr.tf

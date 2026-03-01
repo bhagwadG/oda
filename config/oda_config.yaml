@@ -4,7 +4,7 @@
 
 app:
   name: "oda"
-  timezone: "Asia/Kolkata"
+  timezone: "America/New_York"
   outputs_dir: "outputs"
   ledger_path: "ledger/ledger.jsonl"
   source_store:
@@ -16,10 +16,13 @@ run:
   max_signal_cards_total: 100
 
 cadence:
-  scheduled_days:
-    monday: "digital"
-    thursday: "digital"
+  scheduled_day: "friday"
   run_time_local: "09:02"
+  pattern:
+    - "digital"
+    - "digital"
+    - "physical"
+  pattern_anchor_date: "2026-01-02"
 
 email:
   enabled: true

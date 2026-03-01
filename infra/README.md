@@ -16,6 +16,7 @@ This folder contains deployment artifacts and setup documentation for running OD
 - Scheduled container execution on AWS (no servers)
 - Logs in CloudWatch
 - Optional output upload to S3
+- Scheduler timezone must be explicitly set in EventBridge (`America/New_York`) for 9:02 AM ET runs
 
 ## What Phase 1 does NOT require
 - SES email delivery (Phase 2)

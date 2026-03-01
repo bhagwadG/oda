@@ -29,12 +29,13 @@ def collect_signals(ctx: "RunContext") -> List[SignalCard]:
     client = get_client(ctx, _STAGE)
     model_name = resolve_model(ctx, _STAGE, _TIER_ATTR)
     system = load_prompt("s1_collect_signals.md")
+    focus_areas = ctx.focus_areas_override or ctx.config.focus_areas
     user = json.dumps({
         "run_type": ctx.run_type,
         "run_date": ctx.run_date,
         "avoid_categories": ctx.config.avoid_categories,
         "max_signal_cards": ctx.config.run.max_signal_cards_total,
-        "focus_areas": ctx.config.focus_areas,
+        "focus_areas": focus_areas,
         "regional_callouts": ctx.config.regional_callouts,
     }, indent=2)
 

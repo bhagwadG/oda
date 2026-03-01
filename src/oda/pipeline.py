@@ -47,6 +47,8 @@ class RunContext:
     # Initialised by run_pipeline() before Stage 1.  Keep Optional to avoid import cycles.
     llm_client: Optional[LlmClient] = None
     llm_usage: List[LlmUsage] = field(default_factory=list)  # appended by stage functions
+    local_mode: bool = False
+    focus_areas_override: Optional[List[str]] = None
 
     @property
     def run_id(self) -> str:
@@ -141,9 +143,13 @@ def run_pipeline(ctx: RunContext) -> PipelineResult:
         f"[s7] Score: {result.score_result.total_score} → {result.score_result.verdict}"
     )
 
-    log.info("[s8] Dedupe and commit...")
-    result.dedupe_result = dedupe_and_commit(candidate, result.score_result, ctx)
-    log.info(f"[s8] Dedupe status: {result.dedupe_result.status}")
+    if ctx.local_mode:
+        log.info("[s8] Local mode enabled — skipping dedupe history checks.")
+        result.dedupe_result = DedupeResult(candidate_id=candidate.id, status="novel")
+    else:
+        log.info("[s8] Dedupe and commit...")
+        result.dedupe_result = dedupe_and_commit(candidate, result.score_result, ctx)
+        log.info(f"[s8] Dedupe status: {result.dedupe_result.status}")
 
     result.meta = _build_meta(ctx, result, halted=False)
     return result

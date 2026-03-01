@@ -66,12 +66,30 @@ If a run is strong enough (`SHIP`), ODA also generates a PDF and can email it vi
 
 In scheduled mode (`oda run --scheduled`):
 
-- Monday: `digital`
-- Thursday: alternates by ISO week
-  - odd week -> `digital`
-  - even week -> `physical`
+- Friday 9:02 AM (`America/New_York`)
+- Weekly pattern repeats as: `digital`, `digital`, `physical`
 
-Timezone is controlled in `config/oda_config.yaml` (`app.timezone`).
+Pattern math uses `cadence.pattern_anchor_date` and local date in `app.timezone`.
+
+For AWS, set EventBridge Scheduler timezone explicitly to `America/New_York`.
+
+## Local Stateless Mode
+
+Use local mode for immediate runs without persistent state or AWS delivery:
+
+```bash
+python3 -m oda run --type digital --local
+python3 -m oda run --type physical --local --focus-area agriculture --focus-area infrastructure
+python3 -m oda run --list-focus-areas
+python3 -m oda run --help
+```
+
+Local mode behavior:
+- writes outputs/PDF in `outputs/...`
+- skips ledger persistence
+- skips dedupe history checks
+- disables SES email/AWS delivery
+- uses an ephemeral source cache DB for the run and cleans it up after completion
 
 ## Quickstart
 

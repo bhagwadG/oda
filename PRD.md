@@ -3,7 +3,7 @@
 **Status:** Draft v1 (Consolidated + AWS + Safe Fetching + MCP + Local Dev + PDF Email)  
 **Product:** Agentic pipeline app (CLI-first) that discovers and outputs high-signal venture opportunities  
 **Markets:** India (pan-India primary; Himachal Pradesh + Bangalore regional callouts)
-**Cadence:** 2 runs/week @ 9:02am IST — Mon (digital), Thu (digital odd ISO weeks / physical even ISO weeks)
+**Cadence:** 1 run/week @ 9:02am America/New_York — Friday with repeating pattern (digital, digital, physical)
 **Focus Areas:** agriculture, clean energy, fintech, financial services, pharma, renewable energy, manufacturing, analytics & insights, logistics, MSMEs, AI, fishing, semiconductors, infrastructure, space, clean air/environment
 **Hard Constraints:** evidence-backed, non-cookie-cutter, deduped; avoid dev productivity; avoid red-tape unless exceptional
 
@@ -41,7 +41,7 @@ Build ODA with spec-driven, testable components:
 
 ## 2) Goals / Non-goals
 ### Goals
-1. Produce 3 opportunities/week (2 digital, 1 physical) with **no repeats**.
+1. Produce 1 scheduled opportunity/week, using a repeating weekly pattern: digital, digital, physical.
 2. Every shipped output includes: exec brief, evidence pack (8–12 links), rough economics, competitors, MVP PRD, 7-day validation plan.
 3. Enforce quality with gates: Source Quality Scoring (SQS), IC scoring rubric, dedupe against ledger.
 4. Free-first ingestion; paid/gated sources are optional and never required.
@@ -49,6 +49,7 @@ Build ODA with spec-driven, testable components:
 6. Prefer high-quality read-only MCP connectors for ingestion when available.
 7. Run locally for preview and debugging before AWS deployment.
 8. Deliver results via email with a **PDF attachment** (required).
+9. Support local stateless runs (`--local`) with immediate execution and per-run focus-area/type overrides.
 
 ### Non-goals
 - Generic brainstorming
