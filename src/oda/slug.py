@@ -19,14 +19,9 @@ def slugify(text: str) -> str:
 
 
 def unique_output_dir(base: Path, run_date: str, run_type: str, slug: str) -> Path:
-    """Return a Path that does not yet exist, appending -2/-3/... on collision."""
+    """Return the canonical output path for this run.
+
+    Same date + type + slug reuses the existing folder (overwrite semantics).
+    """
     folder_name = f"{run_date}_{run_type}_{slug}"
-    candidate = base / folder_name
-    if not candidate.exists():
-        return candidate
-    counter = 2
-    while True:
-        suffixed = base / f"{folder_name}-{counter}"
-        if not suffixed.exists():
-            return suffixed
-        counter += 1
+    return base / folder_name

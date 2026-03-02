@@ -214,10 +214,8 @@ def test_ledger_slug_matches_folder(tmp_path: Path) -> None:
     )
 
 
-def test_collision_creates_suffix(tmp_path: Path) -> None:
-    """Running the same type twice on the same day produces distinct, consecutive directories."""
-    import re
-
+def test_collision_overwrites_same_dir(tmp_path: Path) -> None:
+    """Running the same type twice on the same day reuses the same directory."""
     config_path = _write_test_config(tmp_path)
 
     exit_code1, out_dir1 = _invoke("digital", config_path)
@@ -226,17 +224,7 @@ def test_collision_creates_suffix(tmp_path: Path) -> None:
     exit_code2, out_dir2 = _invoke("digital", config_path)
     assert exit_code2 == 0
 
-    assert out_dir1 != out_dir2, "Second run should produce a different directory"
-
-    def suffix_num(name: str) -> int:
-        m = re.search(r"-(\d+)$", name)
-        return int(m.group(1)) if m else 1
-
-    n1 = suffix_num(out_dir1.name)
-    n2 = suffix_num(out_dir2.name)
-    assert n2 == n1 + 1, (
-        f"Expected consecutive collision suffix: {out_dir1.name!r} → {out_dir2.name!r}"
-    )
+    assert out_dir1 == out_dir2, "Second run should reuse the same directory (overwrite)"
 
 
 class TestDetectScheduledType:

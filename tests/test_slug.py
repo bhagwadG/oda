@@ -54,15 +54,9 @@ def test_unique_output_dir_no_collision(tmp_path: Path) -> None:
     assert not result.exists()
 
 
-def test_unique_output_dir_collision(tmp_path: Path) -> None:
+def test_unique_output_dir_reuses_existing(tmp_path: Path) -> None:
+    """Same date+type+slug returns the same folder (overwrite semantics)."""
     first = tmp_path / "2026-02-26_digital_gst-copilot"
     first.mkdir()
     result = unique_output_dir(tmp_path, "2026-02-26", "digital", "gst-copilot")
-    assert result == tmp_path / "2026-02-26_digital_gst-copilot-2"
-
-
-def test_unique_output_dir_multiple_collisions(tmp_path: Path) -> None:
-    for suffix in ("", "-2", "-3"):
-        (tmp_path / f"2026-02-26_digital_gst-copilot{suffix}").mkdir()
-    result = unique_output_dir(tmp_path, "2026-02-26", "digital", "gst-copilot")
-    assert result == tmp_path / "2026-02-26_digital_gst-copilot-4"
+    assert result == first
