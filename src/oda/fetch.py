@@ -276,6 +276,18 @@ class SafeFetcher:
             log.warning("[fetch] cap=%d reached; skipping %s", self.config.global_fetch_cap_per_run, url)
             return None
 
+        # --- per-domain fetch budget (Change 5) ---
+        # Counts both direct fetches and Jina fallbacks against the content domain.
+        # Jina fallback is also blocked — it fetches the same domain's content and
+        # would defeat the diversity goal if allowed to bypass the cap.
+        domain_count = self.fetch_count_by_domain.get(domain, 0)
+        if domain_count >= self.config.max_fetches_per_domain:
+            log.warning(
+                "[fetch] domain budget exhausted: domain=%s count=%d/%d; skipping %s",
+                domain, domain_count, self.config.max_fetches_per_domain, url,
+            )
+            return None
+
         # --- domain cooldown ---
         now = time.time()
         if domain in self._blocked_domains:
@@ -422,6 +434,12 @@ class SafeFetcher:
             self._fetch_count += 1
             self.fetch_count_by_domain["r.jina.ai"] = (
                 self.fetch_count_by_domain.get("r.jina.ai", 0) + 1
+            )
+            # Count against the content domain too so budget cap is enforced
+            # regardless of whether the fetch was direct or via Jina.
+            content_domain = self._domain_of(canonical)
+            self.fetch_count_by_domain[content_domain] = (
+                self.fetch_count_by_domain.get(content_domain, 0) + 1
             )
             response = self._opener(jina_req, timeout=self.config.timeout_seconds)
             raw_bytes = response.read(_READ_LIMIT_BYTES)

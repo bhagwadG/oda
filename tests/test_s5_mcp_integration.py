@@ -93,6 +93,8 @@ def _make_ctx(tmp_path: Path, mcp_enabled: bool = True, prefer_mcp: bool = True)
                 max_links_below_sqs_60=100,
                 min_distinct_tiers=1,
                 min_distinct_source_types=1,
+                min_link_sqs=0,   # MCP tests check connectivity, not SQS quality
+                max_links_per_domain=12,  # allow all links from a single domain
             )
         ),
         reference_traversal=ReferenceTraversalConfig(enabled=False),

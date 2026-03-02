@@ -137,17 +137,19 @@ quality_gates:
     max_links_below_sqs_60: 2
     min_distinct_tiers: 2
     min_distinct_source_types: 2
+    max_links_per_domain: 3      # Change 3: domain diversity cap
+    min_link_sqs: 40             # Change 4: minimum SQS to include a link
   ic_scoring:
     ship_threshold: 30
     max_score: 40
 
 source_quality_scoring:
   weights:
-    authority: 30
-    primariness: 20
+    authority: 25        # Spec 10: reduced from 30 (max tier-1 was 28)
+    primariness: 15      # Spec 10: reduced from 20 (max research was 20)
     recency_fit: 15
     specificity: 15
-    corroboration: 20
+    topic_relevance: 20  # Spec 10 NEW
   penalties:
     promotional_without_substance: 15
     repost_without_primary: 10
@@ -156,7 +158,8 @@ source_quality_scoring:
 
 fetching:
   per_domain_concurrency: 1
-  global_fetch_cap_per_run: 80
+  global_fetch_cap_per_run: 120     # Spec 10 Change 5: increased from 80
+  max_fetches_per_domain: 8         # Spec 10 Change 5: per-domain budget cap
   jitter_seconds_min: 3
   jitter_seconds_max: 12
   timeout_seconds: 20

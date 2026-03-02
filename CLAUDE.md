@@ -1,7 +1,7 @@
 # CLAUDE.md — ODA Build Rules
 
-## Status: Features 01–09 + Jina + Evidence Quality Upgrade DONE (298 tests passing)
-01 Repo skeleton · 02 Slug/run-ID · 03 Dedupe vs ledger · 04A Evidence fetch/cache/SQS · 04B Ref traversal/corroboration · 05 Real LLM calls · 06 MCP connectors · 07 PDF+SES email · 09 Deep synthesis (s5b) · Jina AI Reader fallback · Evidence Quality (trafilatura + body_text + content dedup)
+## Status: Features 01–09 + Jina + Evidence Quality Upgrade + Spec 10 Evidence Pipeline DONE (335 tests passing)
+01 Repo skeleton · 02 Slug/run-ID · 03 Dedupe vs ledger · 04A Evidence fetch/cache/SQS · 04B Ref traversal/corroboration · 05 Real LLM calls · 06 MCP connectors · 07 PDF+SES email · 09 Deep synthesis (s5b) · Jina AI Reader fallback · Evidence Quality (trafilatura + body_text + content dedup) · Spec 10 Evidence Pipeline (topic-relevance SQS · domain diversity · min SQS threshold · RSS ranked pool · per-domain fetch budget · seed topic filtering)
 
 **Next:** Feature 08 — AWS deployment (ECR/ECS/EventBridge/S3)
 

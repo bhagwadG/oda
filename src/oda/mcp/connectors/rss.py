@@ -172,9 +172,21 @@ class RssConnector:
                     for title, link, description in pairs:
                         if not link:
                             continue
-                        combined = (title + " " + link).lower()
-                        if query_tokens and not any(tok in combined for tok in query_tokens):
-                            continue
+                        # Change 1: word-boundary relevance filter.
+                        # Require ≥2 distinct meaningful tokens (len ≥4) from query to
+                        # match word-boundary tokens in the combined title+link text.
+                        # This prevents single-char/short tokens like "at", "for", "and"
+                        # from matching every URL (e.g. "at" as a substring of any .amazon URL).
+                        if query_tokens:
+                            combined_words = set(
+                                re.split(r"[^a-z0-9]+", (title + " " + link).lower())
+                            ) - {""}
+                            meaningful = [t for t in query_tokens if len(t) >= 4]
+                            # Fallback: if fewer than 5 meaningful tokens, require ≥1 match
+                            threshold = 2 if len(meaningful) >= 5 else 1
+                            matches = sum(1 for t in meaningful if t in combined_words)
+                            if matches < threshold:
+                                continue
                         collected.append(
                             McpItem(
                                 url=link,

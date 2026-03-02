@@ -320,6 +320,97 @@ _SEED_FALLBACKS: Dict[str, List[str]] = {
 _TIER_PRIOR: Dict[int, float] = {1: 0.20, 2: 0.12, 3: 0.10, 4: 0.06, 5: 0.04}
 
 # ---------------------------------------------------------------------------
+# Change 12: Topic-aware seed selection
+# Every domain in _SEEDS must have an entry here. Tag "general" means always
+# included. Other tags must match _FOCUS_AREA_TO_TAGS values.
+# CI guard: test_seed_topic_filtering.py::test_seed_topics_coverage asserts
+# full coverage — add a tag when adding new seed domains.
+# ---------------------------------------------------------------------------
+
+_SEED_TOPICS: Dict[str, List[str]] = {
+    # Digital India
+    "entrackr.com": ["general", "fintech", "AI"],
+    "inc42.com": ["general", "fintech", "AI"],
+    "yourstory.com": ["general", "fintech", "AI"],
+    "www.meity.gov.in": ["general"],
+    "news.ycombinator.com": ["general", "AI"],
+    "openai.com": ["general", "AI"],
+    "github.com": ["general", "AI"],
+    "economictimes.indiatimes.com": ["general"],
+    "www.livemint.com": ["general"],
+    "www.business-standard.com": ["general"],
+    "www.moneycontrol.com": ["general", "fintech"],
+    "restofworld.org": ["general"],
+    "techcrunch.com": ["general", "AI"],
+    "finshots.in": ["general", "fintech"],
+    "www.reddit.com": ["general"],
+    "lobste.rs": ["general", "AI"],
+    "dev.to": ["general", "AI"],
+    "arxiv.org": ["general", "AI"],
+    "nasscom.in": ["general", "AI"],
+    "niti.gov.in": ["general"],
+    "www.npci.org.in": ["fintech", "financial_services"],
+    "www.sebi.gov.in": ["fintech", "financial_services"],
+    "hai.stanford.edu": ["general", "AI"],
+    "gem.gov.in": ["general"],
+    "www.crunchbase.com": ["general"],
+    "tracxn.com": ["general", "fintech"],
+    # Digital global (extra hosts)
+    "www.reuters.com": ["general"],
+    # Physical India
+    "www.ibef.org": ["general", "manufacturing"],
+    "www.indiamart.com": ["general", "manufacturing"],
+    "www.makeinindia.com": ["general", "manufacturing"],
+    "icar.org.in": ["agriculture"],
+    "agmarknet.gov.in": ["agriculture"],
+    "nabard.org": ["agriculture", "financial_services"],
+    "agfundernews.com": ["agriculture"],
+    "msme.gov.in": ["general", "manufacturing", "msmes"],
+    "www.cii.in": ["general", "manufacturing"],
+    "www.ficci.in": ["general", "manufacturing"],
+    "mnre.gov.in": ["clean_energy"],
+    "www.ireda.in": ["clean_energy"],
+    "www.irena.org": ["clean_energy"],
+    "sagarmala.gov.in": ["logistics", "infrastructure"],
+    "cmfri.org.in": ["fishing"],
+    "mpeda.gov.in": ["fishing"],
+    "eprocure.gov.in": ["general"],
+    "nhai.gov.in": ["infrastructure"],
+    "smartcities.gov.in": ["infrastructure"],
+    "pib.gov.in": ["general"],
+    "isro.gov.in": ["space"],
+    # Physical global (extra hosts)
+    "www.fao.org": ["agriculture", "fishing"],
+    "www.iea.org": ["clean_energy"],
+    "www.worldbank.org": ["general"],
+    "www.unido.org": ["general", "manufacturing"],
+}
+
+# Maps each config focus_area string (lowercased) to seed topic tags.
+# Used by _detect_candidate_focus_areas to derive candidate topic from free-text fields.
+_FOCUS_AREA_TO_TAGS: Dict[str, List[str]] = {
+    "agriculture": ["agriculture"],
+    "clean energy": ["clean_energy"],
+    "clean_energy": ["clean_energy"],
+    "fintech": ["fintech"],
+    "financial services": ["financial_services"],
+    "pharma": ["pharma"],
+    "renewable energy": ["clean_energy"],
+    "manufacturing": ["manufacturing"],
+    "analytics": ["AI"],
+    "insights": ["AI"],
+    "logistics": ["logistics"],
+    "msmes": ["msmes"],
+    "ai": ["AI"],
+    "fishing": ["fishing"],
+    "semiconductors": ["semiconductors"],
+    "infrastructure": ["infrastructure"],
+    "space": ["space"],
+    "clean air": ["clean_energy"],
+    "environment": ["clean_energy"],
+}
+
+# ---------------------------------------------------------------------------
 # Stopwords
 # ---------------------------------------------------------------------------
 
@@ -353,6 +444,52 @@ def _candidate_tokens(candidate: Candidate) -> FrozenSet[str]:
          candidate.buyer, candidate.wedge]
     )
     return _tokenize(combined)
+
+
+def _detect_candidate_focus_areas(candidate: Candidate) -> set:
+    """Derive topic focus-area tags from the candidate's text fields.
+
+    Matches lowercased keywords from _FOCUS_AREA_TO_TAGS against tokens in
+    candidate title + pain_point. Returns a set of tag strings (e.g. {"pharma"}).
+    Returns empty set when no specific focus area is detected; callers should
+    treat that as 'include all seeds'.
+    """
+    cand_text = " ".join([candidate.title, candidate.pain_point]).lower()
+    cand_toks = _tokenize(cand_text)
+    matched: set = set()
+    for area_kw, tags in _FOCUS_AREA_TO_TAGS.items():
+        area_toks = _tokenize(area_kw)
+        if area_toks and area_toks & cand_toks:
+            matched.update(tags)
+    return matched
+
+
+def _filter_seeds_by_topic(seeds: List[str], candidate: Candidate) -> List[str]:
+    """Change 12: Filter seed URLs to those relevant to the candidate's focus area.
+
+    Seeds tagged 'general' are always included. Seeds with any tag matching the
+    candidate's detected focus areas are also included. When no focus area is
+    detected, all seeds are included (no regression risk).
+    """
+    focus_areas = _detect_candidate_focus_areas(candidate)
+    if not focus_areas:
+        return seeds  # no focus detected — include everything
+
+    filtered: List[str] = []
+    skipped_domains: List[str] = []
+    for seed in seeds:
+        domain = _domain_of(seed)
+        tags = set(_SEED_TOPICS.get(domain, ["general"]))  # default general if untagged
+        if "general" in tags or tags & focus_areas:
+            filtered.append(seed)
+        else:
+            skipped_domains.append(domain)
+
+    log.info(
+        "[s5] topic-aware seeds: %d/%d selected for focus=%s (skipped_sample=%s)",
+        len(filtered), len(seeds), sorted(focus_areas), sorted(set(skipped_domains))[:5],
+    )
+    return filtered
 
 
 def _link_tokens(url: str, anchor: str) -> FrozenSet[str]:
@@ -479,14 +616,16 @@ _PREDICTION = ("will be", "is expected to", "is projected to", "is forecast to")
 
 
 def _score_authority(tier: int) -> int:
-    return {1: 28, 2: 22, 3: 20, 4: 12, 5: 15}.get(tier, 10)
+    # Reduced from (28, 22, 20, 12, 15) to make room for topic_relevance component (Spec 10).
+    return {1: 25, 2: 20, 3: 18, 4: 10, 5: 12}.get(tier, 8)
 
 
 def _score_primariness(source_type: str) -> int:
+    # Reduced from (20/19/19/18/14/13/12/9) to make room for topic_relevance component.
     return {
-        "research": 20, "policy": 19, "dataset": 19, "repo": 18,
-        "blog": 14, "news": 13, "marketplace": 12, "forum": 9,
-    }.get(source_type, 10)
+        "research": 15, "policy": 14, "dataset": 14, "repo": 13,
+        "blog": 10, "news": 10, "marketplace": 9, "forum": 7,
+    }.get(source_type, 8)
 
 
 def _score_recency(published_date: str) -> int:
@@ -515,6 +654,32 @@ def _score_specificity(text: str) -> int:
     return min(len(numbers) * 3, 15)
 
 
+def _score_topic_relevance(candidate_tokens: FrozenSet[str], text: str, title: str) -> int:
+    """Return a relevance score [0, 20] based on Jaccard similarity to candidate tokens.
+
+    Calibration thresholds (initial values from Spec 10; config-driven in future):
+      Jaccard >= 0.15 -> 20  (strong match)
+      Jaccard >= 0.08 -> 14  (moderate match)
+      Jaccard >= 0.04 ->  8  (weak match)
+      Jaccard <  0.04 ->  0  (off-topic)
+
+    An AWS EC2 blog post (Jaccard ~0 for a pharma candidate) returns 0, dropping SQS
+    by ~20 pts and making it nearly impossible to pass the SQS gate without topical evidence.
+    """
+    if not candidate_tokens:
+        return 10  # neutral
+    combined = title + " " + text[:3_000]
+    article_tokens = _tokenize(combined)
+    sim = jaccard(candidate_tokens, article_tokens)
+    if sim >= 0.15:
+        return 20
+    if sim >= 0.08:
+        return 14
+    if sim >= 0.04:
+        return 8
+    return 0
+
+
 def _penalties(text: str, title: str) -> int:
     combined = (text[200:3_000] + " " + title).lower()
     total = 0
@@ -527,16 +692,41 @@ def _penalties(text: str, title: str) -> int:
     return total
 
 
-def compute_sqs(url: str, title: str, text: str, published_date: str) -> int:
-    """Return a deterministic SQS score [0, 100].  Corroboration is 0 in 04A."""
+def compute_sqs(
+    url: str,
+    title: str,
+    text: str,
+    published_date: str,
+    candidate_tokens: Optional[FrozenSet[str]] = None,
+) -> Tuple[int, bool]:
+    """Return (sqs_score, used_candidate_tokens).
+
+    When ``candidate_tokens`` is provided, SQS includes a topic-relevance component
+    (0–20 pts based on Jaccard). Off-topic but authoritative articles get penalised,
+    making it nearly impossible to pass the gate with irrelevant evidence.
+
+    When ``candidate_tokens`` is None (unit-test-only path), neutral relevance of
+    10 pts is used and ``used_candidate_tokens`` is False. Production calls within
+    Stage 5 MUST pass candidate_tokens (enforced by invariant check at pack finalisation).
+
+    Score drift policy: rebalanced weights produce different absolute scores compared
+    to the pre-Spec-10 version. Existing tests must update their expected baselines.
+    """
     tier, source_type = _domain_meta(url)
+    if candidate_tokens is not None:
+        relevance = _score_topic_relevance(candidate_tokens, text, title)
+        used_ctokens = True
+    else:
+        relevance = 10  # neutral — unit-test path only
+        used_ctokens = False
     raw = (
         _score_authority(tier)
         + _score_primariness(source_type)
         + _score_recency(published_date)
         + _score_specificity(text)
+        + relevance
     )
-    return max(0, min(100, raw - _penalties(text, title)))
+    return max(0, min(100, raw - _penalties(text, title))), used_ctokens
 
 
 # ---------------------------------------------------------------------------
@@ -757,7 +947,11 @@ def _build_evidence_link(url: str, result: FetchResult, candidate: Candidate) ->
     """Build an EvidenceLink from a FetchResult and the current candidate."""
     date_match = re.search(r"(\d{4}-\d{2}-\d{2})", url)
     published_date = date_match.group(1) if date_match else ""
-    sqs = compute_sqs(url, result.title, result.text_content, published_date)
+    cand_toks = _candidate_tokens(candidate)
+    sqs, used_ctokens = compute_sqs(
+        url, result.title, result.text_content, published_date,
+        candidate_tokens=cand_toks,
+    )
     tier, source_type = _domain_meta(url)
     gist_raw = result.text_content[:300].strip()
     gist = (gist_raw + "...") if len(result.text_content) > 300 else gist_raw
@@ -778,6 +972,7 @@ def _build_evidence_link(url: str, result: FetchResult, candidate: Candidate) ->
         published_date=published_date,
         from_cache=result.from_cache,
         body_text=body_text,
+        used_candidate_tokens=used_ctokens,
     )
 
 
@@ -841,9 +1036,11 @@ def build_evidence_digest(
     mcp_cache_hits = 0
     mcp_failures_by_connector: Dict[str, int] = {}
     mcp_seed_urls: set = set()
-    # RSS items with summaries collected during Step 3; used in Step 4.5 to build
-    # EvidenceLinks directly without a SafeFetcher HTTP call.
+    # RSS items with summaries collected during Step 3; injected into the ranked
+    # pool (Change 2 — Step 4.5 deleted). Lookup dict used for summary fallback
+    # when Phase 2 fetch fails.
     _rss_prebuilt: List[Tuple[McpItem, set]] = []
+    _rss_item_by_canon: Dict[str, McpItem] = {}  # canon_url -> McpItem for summary fallback
 
     geo = (candidate.geography or "global").strip().lower()
     if geo not in {"india", "global"}:
@@ -908,9 +1105,15 @@ def build_evidence_digest(
                 for item in items:
                     canon = canonicalize_url(item.url)
                     if _domain_of(canon) in allowed:
-                        mcp_seed_urls.add(canon)
                         if connector.connector_id == "rss" and item.summary:
+                            # Change 2: RSS evidence URLs go into ranked pool (not Phase 1 seeds).
+                            # Adding them to mcp_seed_urls would cause Phase 1 to fetch them as
+                            # seed pages and mark them as seen, blocking Phase 2 from treating
+                            # them as evidence links.
                             _rss_prebuilt.append((item, allowed))
+                            _rss_item_by_canon[canon] = item
+                        else:
+                            mcp_seed_urls.add(canon)
 
             except Exception as exc:
                 mcp_failures_by_connector[connector.connector_id] = (
@@ -946,6 +1149,11 @@ def build_evidence_digest(
         expanded_seeds.extend(_SEED_FALLBACKS.get(dom, []))
     seeds = _stable_dedupe(expanded_seeds)
 
+    # Change 12: topic-aware seed filtering — skip irrelevant sector seeds.
+    # Seeds tagged 'general' are always included; sector-specific seeds are only
+    # fetched when they match the candidate's detected focus areas.
+    seeds = _filter_seeds_by_topic(seeds, candidate)
+
     cand_tokens = _candidate_tokens(candidate)
     log.info("[s5] candidate token sample: %s", sorted(cand_tokens)[:8])
 
@@ -959,76 +1167,19 @@ def build_evidence_digest(
     cache_misses = 0
 
     # ------------------------------------------------------------------
-    # Step 4.5: Direct evidence from RSS items that carry a summary.
-    #
-    # We try SafeFetcher first (which has Jina as a fallback internally) to
-    # get full article text. Only if both HTTP and Jina fail do we fall back
-    # to the RSS summary, writing it to the store as a safety net.
+    # (Step 4.5 deleted — Change 2)
+    # RSS items are now injected into the ranked discovered pool after Phase 1
+    # so they compete on relevance alongside seed-discovered links.
     # ------------------------------------------------------------------
     evidence_links: List[EvidenceLink] = []
     evidence_texts: Dict[str, str] = {}
 
-    for item, allowed_set in _rss_prebuilt:
-        if len(evidence_links) >= gate.max_links:
-            break
-        canon = canonicalize_url(item.url)
-        if canon in seen_canonical_urls:
-            continue
-
-        ttl = _ttl_for(item.url, config)
-        result = fetcher.fetch(item.url, ttl)
-
-        if result is not None and result.text_content:
-            text_content = result.text_content
-            title = result.title or item.title
-            if result.from_cache:
-                cache_hits += 1
-            else:
-                cache_misses += 1
-        else:
-            # Neither HTTP nor Jina succeeded — use RSS summary as safety net
-            text_content = item.summary
-            title = item.title
-            store.put({
-                "canonical_url": canon,
-                "original_url": item.url,
-                "domain": _domain_of(canon),
-                "fetched_at": time.time(),
-                "text_content": item.summary,
-                "title": item.title,
-                "status_code": 200,
-            })
-
-        seen_canonical_urls.add(canon)
-
-        # Content-hash dedup
-        content_sig = hashlib.sha256(text_content[:500].encode()).hexdigest()[:12]
-        if content_sig in seen_content_hashes:
-            log.info("[s5] content-hash dedup: skipping %s", canon)
-            continue
-        seen_content_hashes.add(content_sig)
-
-        evidence_texts[canon] = text_content
-        tier, source_type = _domain_meta(item.url)
-        sqs = compute_sqs(item.url, title, text_content, item.published_date)
-        gist_raw = text_content[:300].strip()
-        gist = (gist_raw + "...") if len(text_content) > 300 else gist_raw
-        if not gist:
-            gist = "Content from " + (_domain_of(canon) or canon)
-        evidence_links.append(EvidenceLink(
-            url=canon,
-            title=title or item.url,
-            tier=tier,
-            source_type=source_type,
-            sqs=sqs,
-            gist=gist,
-            why_it_matters="Supports candidate pain point: " + candidate.pain_point[:120],
-            published_date=item.published_date,
-            from_cache=result.from_cache if result else False,
-            body_text=text_content[:1500],
-        ))
-
-    log.info("[s5] %d direct evidence links from RSS pre-population", len(evidence_links))
+    # Change 3 & 4: shared caps for Phase 2 + Phase 3
+    domain_link_counts: Dict[str, int] = {}      # domain -> link count in evidence pack
+    max_links_per_domain = gate.max_links_per_domain
+    min_link_sqs = gate.min_link_sqs
+    # Adaptive fallback (Change 4): track links rejected by min_sqs threshold
+    rejected_below_min_sqs: List[EvidenceLink] = []
 
     # ------------------------------------------------------------------
     # Phase 1: fetch seed pages; collect + rank candidate links (R0, R4)
@@ -1038,7 +1189,7 @@ def build_evidence_digest(
 
     for seed_url in seeds:
         if canonicalize_url(seed_url) in seen_canonical_urls:
-            continue  # already handled (e.g. pre-populated from RSS in Step 4.5)
+            continue
         if fetcher.is_domain_blocked(seed_url):
             continue
         ttl = _ttl_for(seed_url, config)
@@ -1057,13 +1208,34 @@ def build_evidence_digest(
             rank_score = relevance + _TIER_PRIOR.get(tier, 0.06)
             discovered.append((rank_score, link_url, anchor))
 
+    # Change 2: inject RSS items into ranked pool (absorbs former Step 4.5).
+    # Items compete equally with seed-discovered links on relevance.
+    # Items with Jaccard < 0.03 to candidate are rejected here — no fetch budget consumed.
+    rss_injected = 0
+    rss_rejected = 0
+    for rss_item, _allowed_set in _rss_prebuilt:
+        canon = canonicalize_url(rss_item.url)
+        if canon in seen_canonical_urls or canon in discovered_canonicals:
+            continue
+        rss_tokens = _tokenize(rss_item.title + " " + (rss_item.summary or "")[:500])
+        relevance = jaccard(cand_tokens, rss_tokens)
+        if relevance < 0.03:
+            log.debug("[s5] rss skip low_relevance=%.3f title=%s", relevance, rss_item.title[:50])
+            rss_rejected += 1
+            continue
+        discovered_canonicals.add(canon)
+        tier, _ = _domain_meta(rss_item.url)
+        rank_score = relevance + _TIER_PRIOR.get(tier, 0.06)
+        discovered.append((rank_score, rss_item.url, rss_item.title))
+        rss_injected += 1
+
+    log.info("[s5] rss pool: rejected=%d injected=%d", rss_rejected, rss_injected)
     discovered.sort(key=lambda x: x[0], reverse=True)
     log.info("[s5] %d candidate links ranked for fetch", len(discovered))
 
     # ------------------------------------------------------------------
     # Phase 2: fetch depth-1 evidence links (breadth-first, R6-step3)
     # ------------------------------------------------------------------
-    # evidence_links and evidence_texts already initialised in Step 4.5.
     # Triples kept for depth-2 pass: (original_url, FetchResult, outlinks)
     depth1_triples: List[Tuple[str, FetchResult, List[Tuple[str, str]]]] = []
 
@@ -1080,10 +1252,43 @@ def build_evidence_digest(
         if fetcher.is_domain_blocked(link_url):
             continue
 
+        # Change 3: domain diversity cap
+        link_domain = _domain_of(canonical)
+        if domain_link_counts.get(link_domain, 0) >= max_links_per_domain:
+            log.debug("[s5] domain cap: skip %s (domain=%s count=%d)",
+                      link_url, link_domain, domain_link_counts.get(link_domain, 0))
+            continue
+
         ttl = _ttl_for(link_url, config)
         result = fetcher.fetch(link_url, ttl)
         if result is None:
-            continue
+            # RSS summary fallback (Change 2): use summary when fetch fails for RSS items
+            rss_item = _rss_item_by_canon.get(canonical)
+            if rss_item and rss_item.summary:
+                result = FetchResult(
+                    canonical_url=canonical,
+                    original_url=link_url,
+                    status_code=200,
+                    content_type="text/plain",
+                    etag="",
+                    last_modified=rss_item.published_date or "",
+                    content_hash="",
+                    title=rss_item.title,
+                    text_content=rss_item.summary,
+                    from_cache=False,
+                    raw_html="",
+                )
+                store.put({
+                    "canonical_url": canonical,
+                    "original_url": link_url,
+                    "domain": link_domain,
+                    "fetched_at": time.time(),
+                    "text_content": rss_item.summary,
+                    "title": rss_item.title,
+                    "status_code": 200,
+                })
+            else:
+                continue
 
         seen_canonical_urls.add(result.canonical_url)
         if result.from_cache:
@@ -1103,12 +1308,50 @@ def build_evidence_digest(
         depth1_triples.append((link_url, result, outlinks))
 
         ev = _build_evidence_link(link_url, result, candidate)
+
+        # Change 4: min SQS threshold — reject low-quality links into fallback pool
+        if ev.sqs < min_link_sqs:
+            log.debug("[s5] min_sqs reject: sqs=%d < %d url=%s", ev.sqs, min_link_sqs, link_url)
+            rejected_below_min_sqs.append(ev)
+            continue
+
+        # Change 3: enforce domain diversity cap
+        ev_domain = _domain_of(ev.url)
+        domain_link_counts[ev_domain] = domain_link_counts.get(ev_domain, 0) + 1
+
         evidence_links.append(ev)
         evidence_texts[result.canonical_url] = result.text_content
 
     if evidence_links:
         max_depth_reached = 1
     log.info("[s5] %d depth-1 evidence links built", len(evidence_links))
+
+    # ------------------------------------------------------------------
+    # Change 4 — Adaptive SQS fallback (between Phase 2 and Phase 3)
+    # Re-admit best-rejected links when pack is underfilled, but only when
+    # re-admitting would not violate the max_links_below_sqs_60 gate threshold.
+    # ------------------------------------------------------------------
+    if len(evidence_links) < gate.min_links and len(rejected_below_min_sqs) >= 3:
+        rejected_below_min_sqs.sort(key=lambda e: e.sqs, reverse=True)
+        current_below_60 = sum(1 for lnk in evidence_links if lnk.sqs < 60)
+        for rejected_ev in rejected_below_min_sqs:
+            if len(evidence_links) >= gate.min_links:
+                break
+            if rejected_ev.sqs < 30:
+                continue  # hard floor: never re-admit below 30
+            if current_below_60 >= gate.max_links_below_sqs_60:
+                continue  # would violate gate — skip
+            ev_domain = _domain_of(rejected_ev.url)
+            if domain_link_counts.get(ev_domain, 0) >= max_links_per_domain:
+                continue  # domain cap still applies
+            domain_link_counts[ev_domain] = domain_link_counts.get(ev_domain, 0) + 1
+            evidence_links.append(rejected_ev)
+            evidence_texts[rejected_ev.url] = ""
+            if rejected_ev.sqs < 60:
+                current_below_60 += 1
+            log.debug("[s5] adaptive fallback: re-admitting sqs=%d url=%s",
+                      rejected_ev.sqs, rejected_ev.url)
+        log.info("[s5] adaptive fallback: pack now %d links", len(evidence_links))
 
     # ------------------------------------------------------------------
     # Phase 3: depth-2 reference traversal (breadth-first, balanced; R1, R2, R6-4)
@@ -1207,6 +1450,15 @@ def build_evidence_digest(
                 max_depth_reached = 2
 
                 ev = _build_evidence_link(ref_url, ref_result, candidate)
+
+                # Change 3: domain diversity cap applies in Phase 3 too
+                ref_ev_domain = _domain_of(ev.url)
+                if domain_link_counts.get(ref_ev_domain, 0) >= max_links_per_domain:
+                    log.debug("[s5] phase3 domain cap: skip %s domain=%s", ref_url, ref_ev_domain)
+                    refs_skipped_total += 1
+                    continue
+                domain_link_counts[ref_ev_domain] = domain_link_counts.get(ref_ev_domain, 0) + 1
+
                 evidence_links.append(ev)
                 evidence_texts[ref_result.canonical_url] = ref_result.text_content
 
@@ -1245,15 +1497,57 @@ def build_evidence_digest(
     # ------------------------------------------------------------------
     # Phase 5: gate + return
     # ------------------------------------------------------------------
+
+    # Change 11 migration invariant: all production links must have been scored
+    # with candidate_tokens. Missing provenance flag means a code path bypassed
+    # the migration. In tests/CI this raises; in production it logs a warning
+    # and marks the pack as degraded.
+    import sys as _sys
+    bad_count = sum(1 for lnk in evidence_links if not lnk.used_candidate_tokens)
+    invariant_violation = False
+    if bad_count:
+        inv_msg = (
+            f"[s5] INVARIANT: {bad_count} links scored without candidate_tokens "
+            "\u2014 evidence quality degraded"
+        )
+        if "pytest" in _sys.modules:
+            raise AssertionError(inv_msg)
+        log.warning(inv_msg)
+        invariant_violation = True
+
     gate_passed = check_sqs_gate(evidence_links, gate)
     if not gate_passed:
-        log.warning("[s5] SQS gate NOT passed (%d links)", len(evidence_links))
+        # Change 10: structured gate failure diagnostic — always-on INFO
+        sqs_vals = [lnk.sqs for lnk in evidence_links]
+        log.warning(
+            "[s5] gate FAILED: links=%d/%d sqs_70=%d/%d sqs_85=%d/%d below_60=%d/%d "
+            "tiers=%d/%d types=%d/%d",
+            len(evidence_links), gate.min_links,
+            sum(1 for s in sqs_vals if s >= 70), gate.min_links_sqs_70,
+            sum(1 for s in sqs_vals if s >= 85), gate.min_links_sqs_85,
+            sum(1 for s in sqs_vals if s < 60), gate.max_links_below_sqs_60,
+            len({lnk.tier for lnk in evidence_links}), gate.min_distinct_tiers,
+            len({lnk.source_type for lnk in evidence_links}), gate.min_distinct_source_types,
+        )
+    else:
+        # Change 10: pack summary on success
+        sqs_vals = [lnk.sqs for lnk in evidence_links]
+        mean_sqs = int(sum(sqs_vals) / len(sqs_vals)) if sqs_vals else 0
+        log.info(
+            "[s5] pack summary: %d links mean_sqs=%d domains=%d tiers=%d types=%d",
+            len(evidence_links),
+            mean_sqs,
+            len({_domain_of(lnk.url) for lnk in evidence_links}),
+            len({lnk.tier for lnk in evidence_links}),
+            len({lnk.source_type for lnk in evidence_links}),
+        )
 
     # Step 6 — record MCP stats onto pack so pipeline._build_meta() can read them
     pack = EvidencePack(
         candidate_id=candidate.id,
         links=evidence_links,
         sqs_gate_passed=gate_passed,
+        invariant_violation=invariant_violation,
         refs_followed_total=refs_followed_total,
         refs_skipped_total=refs_skipped_total,
         max_depth_reached=max_depth_reached,

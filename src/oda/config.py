@@ -39,6 +39,9 @@ class AppConfig(BaseModel):
     ledger_path: str = "ledger/ledger.jsonl"
     state_dir: str = ".oda_state"
     source_store: SourceStoreConfig = Field(default_factory=SourceStoreConfig)
+    # When True, write evidence_diagnostic.json to the output dir and log detailed
+    # ranked-pool, domain-budget, and RSS filter stats at DEBUG level.
+    evidence_diagnostics: bool = False
 
 
 class RunConfig(BaseModel):
@@ -108,6 +111,10 @@ class EvidencePackGateConfig(BaseModel):
     max_links_below_sqs_60: int = 2
     min_distinct_tiers: int = 2
     min_distinct_source_types: int = 2
+    # Change 3: Maximum links from any single domain per evidence pack.
+    max_links_per_domain: int = 3
+    # Change 4: Minimum SQS required to include a link (adaptive fallback relaxes to 30).
+    min_link_sqs: int = 40
 
 
 class QualityGatesConfig(BaseModel):
@@ -150,7 +157,7 @@ class McpConfig(BaseModel):
 
 class FetchingConfig(BaseModel):
     per_domain_concurrency: int = 1
-    global_fetch_cap_per_run: int = 80
+    global_fetch_cap_per_run: int = 120  # increased from 80 (Change 5)
     jitter_seconds_min: int = 3
     jitter_seconds_max: int = 12
     timeout_seconds: int = 20
@@ -163,6 +170,9 @@ class FetchingConfig(BaseModel):
     allow_paywalled_sources: bool = False
     conditional_get: bool = True
     jina_reader_enabled: bool = True
+    # Change 5: Maximum HTTP fetches to any single content domain per run.
+    # Jina fallback for that domain is also blocked once this cap is reached.
+    max_fetches_per_domain: int = 8
 
 
 class CacheTtlsConfig(BaseModel):
@@ -183,11 +193,12 @@ class CacheConfig(BaseModel):
 
 
 class SqsWeightsConfig(BaseModel):
-    authority: int = 30
-    primariness: int = 20
-    recency_fit: int = 15
-    specificity: int = 15
-    corroboration: int = 20
+    # Rebalanced in Spec 10 to make room for topic_relevance component.
+    authority: int = 25       # was 30 (max per tier was 28)
+    primariness: int = 15     # was 20
+    recency_fit: int = 15     # unchanged
+    specificity: int = 15     # unchanged
+    topic_relevance: int = 20 # NEW — Jaccard-based signal (0 when candidate_tokens absent → neutral 10)
 
 
 class SqsPenaltiesConfig(BaseModel):

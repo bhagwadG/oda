@@ -111,23 +111,23 @@ class TestJaccard:
 class TestComputeSqs:
     def test_tier1_url_scores_high(self):
         # openai.com is tier 1, source_type=research
-        score = compute_sqs(
+        score, _ = compute_sqs(
             url="https://openai.com/blog/gpt-4",
             title="GPT-4 Technical Report",
             text="We trained GPT-4 on 100B tokens; it achieves 92% on MMLU.",
             published_date=_TODAY,
         )
-        # authority(28) + primariness(20) + recency(15) + specificity>0 - penalties(0)
-        assert score >= 60
+        # authority(25) + primariness(15) + recency(15) + specificity>0 - penalties(0)
+        assert score >= 55
 
     def test_tier4_forum_scores_lower_than_tier1(self):
-        s4 = compute_sqs(
+        s4, _ = compute_sqs(
             url="https://news.ycombinator.com/item?id=123",
             title="Who is building GST for SMEs?",
             text="Great discussion about the space.",
             published_date=_TODAY,
         )
-        s1 = compute_sqs(
+        s1, _ = compute_sqs(
             url="https://openai.com/blog/gpt-4",
             title="GPT-4 Technical Report",
             text="GPT-4 achieves 92% on MMLU in 1000 tokens.",
@@ -136,13 +136,13 @@ class TestComputeSqs:
         assert s1 > s4
 
     def test_old_article_has_lower_recency(self):
-        old = compute_sqs(
+        old, _ = compute_sqs(
             url="https://entrackr.com/old-article",
             title="Old Article",
             text="Some text",
             published_date="2019-01-01",
         )
-        recent = compute_sqs(
+        recent, _ = compute_sqs(
             url="https://entrackr.com/new-article",
             title="New Article",
             text="Some text",
@@ -155,17 +155,17 @@ class TestComputeSqs:
             compute_sqs("https://openai.com/", "t", "x" * 5000, _TODAY),
             compute_sqs("https://spam.com/", "sign up for free trial", "click here", ""),
         ]
-        for s in extremes:
-            assert 0 <= s <= 100
+        for sqs, _ in extremes:
+            assert 0 <= sqs <= 100
 
     def test_promotional_content_penalised(self):
-        with_promo = compute_sqs(
+        with_promo, _ = compute_sqs(
             url="https://example.com/",
             title="Download our free trial now",
             text="Click here to sign up for free and download our product.",
             published_date="",
         )
-        no_promo = compute_sqs(
+        no_promo, _ = compute_sqs(
             url="https://example.com/",
             title="Research findings",
             text="We studied 500 SMEs across India and found the compliance cost is 12% revenue.",
@@ -174,12 +174,12 @@ class TestComputeSqs:
         assert no_promo > with_promo
 
     def test_unknown_domain_uses_defaults(self):
-        score = compute_sqs("https://randomobscure.io/page", "Title", "Content", _TODAY)
+        score, _ = compute_sqs("https://randomobscure.io/page", "Title", "Content", _TODAY)
         assert 0 <= score <= 100
 
     def test_empty_date_gives_minimal_recency(self):
-        with_date = compute_sqs("https://openai.com/blog/x", "T", "Text 100%", _TODAY)
-        without_date = compute_sqs("https://openai.com/blog/x", "T", "Text 100%", "")
+        with_date, _ = compute_sqs("https://openai.com/blog/x", "T", "Text 100%", _TODAY)
+        without_date, _ = compute_sqs("https://openai.com/blog/x", "T", "Text 100%", "")
         # no-date recency=5, today recency=15 → with_date should be higher
         assert with_date > without_date
 
@@ -395,7 +395,8 @@ class TestBuildEvidenceDigestWithMockedFetcher:
 
         # After first call (miss), all subsequent fetches are cache hits
         total = pack.cache_hits + pack.cache_misses
-        assert total == len(pack.links)
+        # total fetches >= links (some fetches may be rejected by SQS/domain cap)
+        assert total >= len(pack.links)
 
     def test_gate_fails_when_no_seed_links_returned(self, monkeypatch, tmp_path):
         """If seed returns no links, discovered list is empty → gate fails."""
