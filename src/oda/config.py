@@ -162,6 +162,7 @@ class FetchingConfig(BaseModel):
     respect_robots_txt: bool = True
     allow_paywalled_sources: bool = False
     conditional_get: bool = True
+    jina_reader_enabled: bool = True
 
 
 class CacheTtlsConfig(BaseModel):

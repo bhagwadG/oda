@@ -428,3 +428,132 @@ def test_discovery_command(tmp_path):
 
     # Allowlist must be unchanged
     assert allowlist_path.read_bytes() == allowlist_before
+
+
+# ---------------------------------------------------------------------------
+# Test 14: RSS items with summaries now use SafeFetcher for full article text
+# ---------------------------------------------------------------------------
+
+
+def test_rss_items_with_summary_use_fetcher_for_full_text(tmp_path):
+    """RSS items with a summary still call SafeFetcher to get full article text."""
+    candidate = _make_candidate()
+    ctx = _make_ctx(tmp_path, mcp_enabled=True)
+
+    items = [
+        McpItem(
+            url="https://inc42.com/buzz/agri-startup",
+            title="Agri startup raises Series A",
+            summary="An agri IoT startup raised $5M Series A to expand sensor networks "
+                    "for crop monitoring across Maharashtra and Punjab.",
+            source="rss",
+        ),
+    ]
+    connector = _make_connector("rss", "evidence", ["inc42.com"], items)
+    registry = _make_registry([connector])
+
+    fetched_urls = []
+
+    def fake_fetch(url, ttl=None):
+        fetched_urls.append(url)
+        result = MagicMock()
+        result.canonical_url = url
+        result.from_cache = False
+        result.raw_html = b"<html><body>content</body></html>"
+        result.text_content = "Full article text with more detail"
+        result.title = "Agri startup raises Series A"
+        return result
+
+    with patch("oda.mcp.allowlist.build_registry", return_value=registry):
+        with patch("oda.fetch.SafeFetcher.fetch", side_effect=fake_fetch):
+            from oda.stages.s5_evidence import build_evidence_digest
+            pack = build_evidence_digest(candidate, ctx)
+
+    # The RSS article URL must appear in the pack
+    pack_urls = [lnk.url for lnk in pack.links]
+    assert any("inc42.com" in u for u in pack_urls)
+
+    # SafeFetcher IS called for the RSS article URL to get full text
+    assert any("buzz/agri-startup" in u for u in fetched_urls)
+
+
+# ---------------------------------------------------------------------------
+# Test 15: RSS items WITHOUT summary still go through SafeFetcher
+# ---------------------------------------------------------------------------
+
+
+def test_rss_items_without_summary_use_safefetcher(tmp_path):
+    """RSS items with no summary still reach SafeFetcher as seed URLs."""
+    candidate = _make_candidate()
+    ctx = _make_ctx(tmp_path, mcp_enabled=True)
+
+    items = [
+        McpItem(
+            url="https://entrackr.com/2026/01/some-story",
+            title="Fintech story",
+            summary="",   # no summary
+            source="rss",
+        ),
+    ]
+    connector = _make_connector("rss", "evidence", ["entrackr.com"], items)
+    registry = _make_registry([connector])
+
+    fetched_urls = []
+
+    def fake_fetch(url, ttl=None):
+        fetched_urls.append(url)
+        result = MagicMock()
+        result.canonical_url = url
+        result.from_cache = False
+        result.raw_html = b"<html><body>fintech content</body></html>"
+        result.text_content = "fintech content"
+        result.title = "page"
+        return result
+
+    with patch("oda.mcp.allowlist.build_registry", return_value=registry):
+        with patch("oda.fetch.SafeFetcher.fetch", side_effect=fake_fetch):
+            from oda.stages.s5_evidence import build_evidence_digest
+            build_evidence_digest(candidate, ctx)
+
+    # The no-summary article URL is passed to SafeFetcher via the seed set
+    assert any("entrackr.com" in u for u in fetched_urls)
+
+
+# ---------------------------------------------------------------------------
+# Test 16: RSS summary fallback writes to store when fetch returns None
+# ---------------------------------------------------------------------------
+
+
+def test_rss_summary_pre_populates_store(tmp_path):
+    """When SafeFetcher returns None for an RSS item, the store is populated with the RSS summary."""
+    candidate = _make_candidate()
+    ctx = _make_ctx(tmp_path, mcp_enabled=True)
+
+    article_url = "https://inc42.com/buzz/sensor-startup"
+    summary_text = "Sensor startup expands precision farming across 50,000 farmers."
+
+    items = [
+        McpItem(
+            url=article_url,
+            title="Sensor startup",
+            summary=summary_text,
+            source="rss",
+        ),
+    ]
+    connector = _make_connector("rss", "evidence", ["inc42.com"], items)
+    registry = _make_registry([connector])
+
+    # fetch returns None → fallback to RSS summary, which writes to store
+    with patch("oda.mcp.allowlist.build_registry", return_value=registry):
+        with patch("oda.fetch.SafeFetcher.fetch", return_value=None):
+            from oda.stages.s5_evidence import build_evidence_digest
+            build_evidence_digest(candidate, ctx)
+
+    from oda.source_store import SourceStore, canonicalize_url
+    store = SourceStore(ctx.config.app.source_store.path)
+    canon = canonicalize_url(article_url)
+    row = store.get(canon)
+
+    assert row is not None
+    assert row["text_content"] == summary_text
+    assert row["title"] == "Sensor startup"

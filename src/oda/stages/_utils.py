@@ -53,19 +53,24 @@ def resolve_model(ctx: "RunContext", stage: str, tier_attr: str) -> str:
     return llm_models[tier]
 
 
-def serialize_evidence_links(pack: "EvidencePack") -> List[dict]:
+def serialize_evidence_links(pack: "EvidencePack", include_body: bool = False) -> List[dict]:
     """Serialize evidence links to a JSON-safe list of dicts for LLM payloads."""
-    return [
-        {
+    out: List[dict] = []
+    for lnk in pack.links:
+        d = {
             "title": lnk.title,
             "url": lnk.url,
             "tier": lnk.tier,
             "source_type": lnk.source_type,
             "sqs": lnk.sqs,
             "gist": lnk.gist,
+            "published_date": lnk.published_date,
+            "why_it_matters": lnk.why_it_matters,
         }
-        for lnk in pack.links
-    ]
+        if include_body and lnk.body_text:
+            d["body_text"] = lnk.body_text
+        out.append(d)
+    return out
 
 
 def get_client(ctx: "RunContext", stage: str) -> Any:

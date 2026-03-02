@@ -31,8 +31,9 @@ ODA has four practical layers:
 
 1. Signal ingestion: MCP connectors + safe HTTP fetching + cached source store
 2. Intelligence pipeline: 8 staged transforms from raw signals to scored opportunity
-3. Decision system: SQS evidence gate + IC score + duplicate/near-duplicate checks
-4. Delivery system: markdown artifacts, `meta.json`, optional SHIP-only PDF + SES email
+3. Evidence quality: trafilatura article extraction, content dedup, expanded LLM context (body_text)
+4. Decision system: SQS evidence gate + IC score + duplicate/near-duplicate checks
+5. Delivery system: markdown artifacts, `meta.json`, optional SHIP-only PDF + SES email
 
 ## Methodology: How Discovery Happens
 
@@ -122,9 +123,10 @@ python3 -m oda mcp discover
 - Python CLI (`click`)
 - Typed config/schemas (`pydantic`)
 - Local source cache (`sqlite`)
+- Article extraction (`trafilatura` with `_TextExtractor` fallback)
 - PDF generation (`weasyprint` + HTML/CSS templates)
 - Email delivery (`AWS SES`)
-- 231 tests collected (`python3 -m pytest --collect-only -q`)
+- 298 tests collected (`python3 -m pytest --collect-only -q`)
 
 ## Repo Layout
 

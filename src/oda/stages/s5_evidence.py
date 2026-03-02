@@ -516,7 +516,7 @@ def _score_specificity(text: str) -> int:
 
 
 def _penalties(text: str, title: str) -> int:
-    combined = (text[:3_000] + " " + title).lower()
+    combined = (text[200:3_000] + " " + title).lower()
     total = 0
     if any(p in combined for p in _PROMO):
         total += 15
@@ -764,6 +764,7 @@ def _build_evidence_link(url: str, result: FetchResult, candidate: Candidate) ->
     if not gist:
         host = urllib.parse.urlparse(url).hostname or url
         gist = "Content from " + host
+    body_text = result.text_content[:1500]
     pain_snippet = candidate.pain_point[:120]
     why = "Supports candidate pain point: " + pain_snippet
     return EvidenceLink(
@@ -776,6 +777,7 @@ def _build_evidence_link(url: str, result: FetchResult, candidate: Candidate) ->
         why_it_matters=why,
         published_date=published_date,
         from_cache=result.from_cache,
+        body_text=body_text,
     )
 
 
@@ -839,6 +841,9 @@ def build_evidence_digest(
     mcp_cache_hits = 0
     mcp_failures_by_connector: Dict[str, int] = {}
     mcp_seed_urls: set = set()
+    # RSS items with summaries collected during Step 3; used in Step 4.5 to build
+    # EvidenceLinks directly without a SafeFetcher HTTP call.
+    _rss_prebuilt: List[Tuple[McpItem, set]] = []
 
     geo = (candidate.geography or "global").strip().lower()
     if geo not in {"india", "global"}:
@@ -904,6 +909,8 @@ def build_evidence_digest(
                     canon = canonicalize_url(item.url)
                     if _domain_of(canon) in allowed:
                         mcp_seed_urls.add(canon)
+                        if connector.connector_id == "rss" and item.summary:
+                            _rss_prebuilt.append((item, allowed))
 
             except Exception as exc:
                 mcp_failures_by_connector[connector.connector_id] = (
@@ -944,11 +951,84 @@ def build_evidence_digest(
 
     # Run-level traversal state (R1)
     seen_canonical_urls: set = set()
+    seen_content_hashes: set = set()
     refs_followed_total = 0
     refs_skipped_total = 0
     max_depth_reached = 0
     cache_hits = 0
     cache_misses = 0
+
+    # ------------------------------------------------------------------
+    # Step 4.5: Direct evidence from RSS items that carry a summary.
+    #
+    # We try SafeFetcher first (which has Jina as a fallback internally) to
+    # get full article text. Only if both HTTP and Jina fail do we fall back
+    # to the RSS summary, writing it to the store as a safety net.
+    # ------------------------------------------------------------------
+    evidence_links: List[EvidenceLink] = []
+    evidence_texts: Dict[str, str] = {}
+
+    for item, allowed_set in _rss_prebuilt:
+        if len(evidence_links) >= gate.max_links:
+            break
+        canon = canonicalize_url(item.url)
+        if canon in seen_canonical_urls:
+            continue
+
+        ttl = _ttl_for(item.url, config)
+        result = fetcher.fetch(item.url, ttl)
+
+        if result is not None and result.text_content:
+            text_content = result.text_content
+            title = result.title or item.title
+            if result.from_cache:
+                cache_hits += 1
+            else:
+                cache_misses += 1
+        else:
+            # Neither HTTP nor Jina succeeded — use RSS summary as safety net
+            text_content = item.summary
+            title = item.title
+            store.put({
+                "canonical_url": canon,
+                "original_url": item.url,
+                "domain": _domain_of(canon),
+                "fetched_at": time.time(),
+                "text_content": item.summary,
+                "title": item.title,
+                "status_code": 200,
+            })
+
+        seen_canonical_urls.add(canon)
+
+        # Content-hash dedup
+        content_sig = hashlib.sha256(text_content[:500].encode()).hexdigest()[:12]
+        if content_sig in seen_content_hashes:
+            log.info("[s5] content-hash dedup: skipping %s", canon)
+            continue
+        seen_content_hashes.add(content_sig)
+
+        evidence_texts[canon] = text_content
+        tier, source_type = _domain_meta(item.url)
+        sqs = compute_sqs(item.url, title, text_content, item.published_date)
+        gist_raw = text_content[:300].strip()
+        gist = (gist_raw + "...") if len(text_content) > 300 else gist_raw
+        if not gist:
+            gist = "Content from " + (_domain_of(canon) or canon)
+        evidence_links.append(EvidenceLink(
+            url=canon,
+            title=title or item.url,
+            tier=tier,
+            source_type=source_type,
+            sqs=sqs,
+            gist=gist,
+            why_it_matters="Supports candidate pain point: " + candidate.pain_point[:120],
+            published_date=item.published_date,
+            from_cache=result.from_cache if result else False,
+            body_text=text_content[:1500],
+        ))
+
+    log.info("[s5] %d direct evidence links from RSS pre-population", len(evidence_links))
 
     # ------------------------------------------------------------------
     # Phase 1: fetch seed pages; collect + rank candidate links (R0, R4)
@@ -957,6 +1037,8 @@ def build_evidence_digest(
     discovered: List[Tuple[float, str, str]] = []  # (rank_score, url, anchor)
 
     for seed_url in seeds:
+        if canonicalize_url(seed_url) in seen_canonical_urls:
+            continue  # already handled (e.g. pre-populated from RSS in Step 4.5)
         if fetcher.is_domain_blocked(seed_url):
             continue
         ttl = _ttl_for(seed_url, config)
@@ -981,8 +1063,7 @@ def build_evidence_digest(
     # ------------------------------------------------------------------
     # Phase 2: fetch depth-1 evidence links (breadth-first, R6-step3)
     # ------------------------------------------------------------------
-    evidence_links: List[EvidenceLink] = []
-    evidence_texts: Dict[str, str] = {}   # canonical_url → text_content (for R3)
+    # evidence_links and evidence_texts already initialised in Step 4.5.
     # Triples kept for depth-2 pass: (original_url, FetchResult, outlinks)
     depth1_triples: List[Tuple[str, FetchResult, List[Tuple[str, str]]]] = []
 
@@ -1009,6 +1090,13 @@ def build_evidence_digest(
             cache_hits += 1
         else:
             cache_misses += 1
+
+        # Content-hash dedup
+        content_sig = hashlib.sha256(result.text_content[:500].encode()).hexdigest()[:12]
+        if content_sig in seen_content_hashes:
+            log.info("[s5] content-hash dedup: skipping %s", link_url)
+            continue
+        seen_content_hashes.add(content_sig)
 
         # Persist/load outlinks now so Phase 3 can use them from cache hits too.
         outlinks = _extract_and_persist_outlinks(link_url, result, store)
@@ -1104,6 +1192,14 @@ def build_evidence_digest(
                     cache_hits += 1
                 else:
                     cache_misses += 1
+
+                # Content-hash dedup
+                content_sig = hashlib.sha256(ref_result.text_content[:500].encode()).hexdigest()[:12]
+                if content_sig in seen_content_hashes:
+                    log.info("[s5] content-hash dedup: skipping %s", ref_url)
+                    refs_skipped_total += 1
+                    continue
+                seen_content_hashes.add(content_sig)
 
                 per_parent_followed[pi] += 1
                 refs_followed_total += 1

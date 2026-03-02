@@ -14,9 +14,21 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _no_live_http():
-    """Prevent all live HTTP calls in the test suite."""
+    """Prevent all live HTTP calls in the test suite.
+
+    Patches both SafeFetcher.fetch (used by Stage 5 HTTP fetching) and
+    urllib.request.urlopen (used directly by MCP connectors such as RssConnector).
+    RssConnector wraps urlopen in try/except, so the raised error is silently
+    swallowed and the connector returns an empty list — tests that need specific
+    MCP items should pass a url_opener mock directly to the connector or mock
+    build_registry entirely.
+    """
     with patch("oda.fetch.SafeFetcher.fetch", return_value=None):
-        yield
+        with patch(
+            "urllib.request.urlopen",
+            side_effect=RuntimeError("Blocked: live HTTP not allowed in tests"),
+        ):
+            yield
 
 
 @pytest.fixture(autouse=True)

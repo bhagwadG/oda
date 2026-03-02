@@ -127,7 +127,7 @@ def deep_synthesize(
 
     user = json.dumps({
         "candidate": candidate.model_dump(),
-        "evidence_links": serialize_evidence_links(pack),
+        "evidence_links": serialize_evidence_links(pack, include_body=True),
         "evidence_quality_summary": evidence_quality,
     }, indent=2)
 

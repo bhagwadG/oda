@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import html
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -19,6 +20,12 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from oda.config import FetchingConfig
 from oda.source_store import SourceStore, canonicalize_url
+
+try:
+    import trafilatura
+    _HAS_TRAFILATURA = True
+except ImportError:
+    _HAS_TRAFILATURA = False
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +40,11 @@ _PAYWALL_PHRASES = (
 
 # Hard HTTP read limit per page
 _READ_LIMIT_BYTES = 200_000
+
+# Jina AI Reader — full-text fallback for robots-blocked / 403'd URLs
+_JINA_BASE = "https://r.jina.ai/"
+_JINA_TITLE_RE = re.compile(r"^Title:\s*(.+)$", re.MULTILINE)
+_JINA_DATE_RE = re.compile(r"^Published Time:\s*(\d{4}-\d{2}-\d{2})", re.MULTILINE)
 
 
 # ---------------------------------------------------------------------------
@@ -139,6 +151,25 @@ def extract_links(html_content: str, base_url: str) -> List[Tuple[str, str]]:
     except Exception:
         pass
     return parser.links
+
+
+def _extract_article_text(raw_html: str) -> Tuple[str, str]:
+    """Extract article body text and title from raw HTML.
+
+    Uses trafilatura for clean article extraction when available,
+    falling back to _TextExtractor (tag-stripping) otherwise.
+    """
+    if _HAS_TRAFILATURA:
+        extracted = trafilatura.extract(
+            raw_html,
+            include_comments=False,
+            include_tables=True,
+            no_fallback=False,
+        )
+        if extracted and len(extracted) > 200:
+            _, title = extract_text_and_title(raw_html)
+            return extracted, title
+    return extract_text_and_title(raw_html)
 
 
 # ---------------------------------------------------------------------------
@@ -248,16 +279,16 @@ class SafeFetcher:
         # --- domain cooldown ---
         now = time.time()
         if domain in self._blocked_domains:
-            log.info("[fetch] domain %s blocked for this run after repeated 403; skipping %s", domain, url)
-            return None
+            log.info("[fetch] domain %s blocked; trying Jina fallback for %s", domain, url)
+            return self._fetch_via_jina(url, canonical)
         if now < self._domain_cooldown_until.get(domain, 0):
             log.info("[fetch] domain %s in cooldown; skipping %s", domain, url)
             return None
 
         # --- robots.txt (counts against cap) ---
         if not self._can_fetch(url):
-            log.info("[fetch] robots.txt disallows %s", url)
-            return None
+            log.info("[fetch] robots.txt disallows %s; trying Jina fallback", url)
+            return self._fetch_via_jina(url, canonical)
 
         # --- per-domain jitter (only after first request to that domain) ---
         if domain in self._domain_last_fetch:
@@ -302,7 +333,7 @@ class SafeFetcher:
                     return None
 
                 content_hash = hashlib.sha256(raw_bytes).hexdigest()[:16]
-                text, title = extract_text_and_title(raw_html)
+                text, title = _extract_article_text(raw_html)
 
                 record = {
                     "canonical_url": canonical,
@@ -357,6 +388,9 @@ class SafeFetcher:
                     )
                     if attempt <= retry_cap:
                         continue
+                    if exc.code == 403:
+                        log.info("[fetch] 403 retries exhausted for %s; trying Jina fallback", url)
+                        return self._fetch_via_jina(url, canonical)
                     return None
                 log.warning("[fetch] HTTP %d on %s", exc.code, url)
                 return None
@@ -369,6 +403,76 @@ class SafeFetcher:
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+
+    def _fetch_via_jina(self, url: str, canonical: str) -> Optional[FetchResult]:
+        """Fallback: fetch full-text article via Jina AI Reader (r.jina.ai)."""
+        if not self.config.jina_reader_enabled:
+            return None
+        if self._fetch_count >= self.config.global_fetch_cap_per_run:
+            log.warning("[fetch/jina] cap=%d reached; skipping %s", self.config.global_fetch_cap_per_run, url)
+            return None
+
+        jina_url = _JINA_BASE + url
+        jina_req = urllib.request.Request(
+            jina_url,
+            headers={"User-Agent": "ODA/1.0 (+https://github.com/oda)", "Accept": "text/plain"},
+        )
+
+        try:
+            self._fetch_count += 1
+            self.fetch_count_by_domain["r.jina.ai"] = (
+                self.fetch_count_by_domain.get("r.jina.ai", 0) + 1
+            )
+            response = self._opener(jina_req, timeout=self.config.timeout_seconds)
+            raw_bytes = response.read(_READ_LIMIT_BYTES)
+            text = raw_bytes.decode("utf-8", errors="replace")
+
+            title_match = _JINA_TITLE_RE.search(text)
+            title = title_match.group(1).strip() if title_match else ""
+            date_match = _JINA_DATE_RE.search(text)
+            published_date = date_match.group(1) if date_match else None
+
+            # Strip metadata header: find first blank line and take everything after it
+            lines = text.split("\n")
+            body = text
+            for i, line in enumerate(lines):
+                if not line.strip() and i > 0:
+                    body = "\n".join(lines[i + 1:]).strip()
+                    break
+
+            body = body[:10_000]
+
+            record = {
+                "canonical_url": canonical,
+                "original_url": url,
+                "domain": self._domain_of(canonical),
+                "fetched_at": time.time(),
+                "status_code": 200,
+                "title": title,
+                "text_content": body,
+                "etag": "",
+                "last_modified": "",
+                "content_hash": "",
+                "content_type": "text/plain",
+            }
+            self.store.put(record)
+
+            return FetchResult(
+                canonical_url=canonical,
+                original_url=url,
+                status_code=200,
+                content_type="text/plain",
+                etag="",
+                last_modified=published_date or "",
+                content_hash="",
+                title=title,
+                text_content=body,
+                from_cache=False,
+                raw_html="",
+            )
+        except Exception as exc:
+            log.warning("[fetch/jina] failed for %s: %s", url, exc)
+            return None
 
     @staticmethod
     def _domain_of(url: str) -> str:

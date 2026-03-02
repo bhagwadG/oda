@@ -1,7 +1,7 @@
 # CLAUDE.md — ODA Build Rules
 
-## Status: Features 01–09 DONE (263 tests passing)
-01 Repo skeleton · 02 Slug/run-ID · 03 Dedupe vs ledger · 04A Evidence fetch/cache/SQS · 04B Ref traversal/corroboration · 05 Real LLM calls · 06 MCP connectors · 07 PDF+SES email · 09 Deep synthesis (s5b)
+## Status: Features 01–09 + Jina + Evidence Quality Upgrade DONE (298 tests passing)
+01 Repo skeleton · 02 Slug/run-ID · 03 Dedupe vs ledger · 04A Evidence fetch/cache/SQS · 04B Ref traversal/corroboration · 05 Real LLM calls · 06 MCP connectors · 07 PDF+SES email · 09 Deep synthesis (s5b) · Jina AI Reader fallback · Evidence Quality (trafilatura + body_text + content dedup)
 
 **Next:** Feature 08 — AWS deployment (ECR/ECS/EventBridge/S3)
 
@@ -60,7 +60,19 @@ s8:  dedupe_and_commit(candidate, score_result, ctx) -> DedupeResult
 ## Source Store + Fetching
 - `canonicalize_url()` — strip UTM/tracking params, normalize scheme+host, sort params
 - `SafeFetcher` — jitter 3–12s, backoff on 429/403, global fetch cap, robots.txt cached per domain
+  - Article extraction: `_extract_article_text()` uses `trafilatura` (graceful fallback to `_TextExtractor` if unavailable or output < 200 chars)
+  - Jina fallback (`_fetch_via_jina`): triggered on robots-block, domain-block, or 403-exhaustion; NOT on 429 cooldown
+  - Jina caches result under original canonical URL (not the `r.jina.ai/…` URL)
+  - `FetchingConfig.jina_reader_enabled: bool = True` controls the fallback
 - `check_sqs_gate()` — all 5 thresholds must pass after corroboration bonus applied
+- Step 4.5 (s5_evidence): fetch-first via SafeFetcher (Jina fallback included); RSS summary only used when both fail
+
+## Evidence Quality
+- `EvidenceLink.body_text` — up to 1500 chars of clean article body; populated in `_build_evidence_link()` and Step 4.5
+- `serialize_evidence_links(pack, include_body=False)` — expanded with `published_date`, `why_it_matters`; `include_body=True` adds `body_text`
+- s5b and s6 both call `serialize_evidence_links(pack, include_body=True)` for richer LLM context
+- Content-hash dedup: `sha256(text[:500])[:12]` at 3 sites (Step 4.5, Phase 2, Phase 3) prevents duplicate articles from wasting evidence slots
+- `_penalties()` skips first 200 chars (`text[200:3000]`) to avoid nav/footer boilerplate triggering false SQS penalties
 
 ## Python 3.9 Constraints
 - No backslashes inside f-string expressions — extract to variable first

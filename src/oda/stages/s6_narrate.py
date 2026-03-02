@@ -42,7 +42,7 @@ def narrate_outputs(
 
     payload: dict = {
         "candidate": candidate.model_dump(),
-        "evidence_links": serialize_evidence_links(pack),
+        "evidence_links": serialize_evidence_links(pack, include_body=True),
         "sqs_gate_passed": pack.sqs_gate_passed,
     }
 

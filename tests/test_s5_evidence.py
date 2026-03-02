@@ -14,9 +14,11 @@ from oda.fetch import FetchResult
 from oda.pipeline import RunContext
 from oda.schemas.candidate import Candidate
 from oda.schemas.evidence import EvidenceLink
+from oda.stages._utils import serialize_evidence_links
 from oda.stages.s5_evidence import (
     _candidate_tokens,
     _domain_meta,
+    _penalties,
     check_sqs_gate,
     compute_sqs,
     jaccard,
@@ -375,9 +377,14 @@ class TestBuildEvidenceDigestWithMockedFetcher:
 
         def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
             call_count[0] += 1
-            # First call: cache miss; subsequent: cache hit
+            # First call: cache miss (seed page); subsequent: cache hit with unique content
             from_cache = call_count[0] > 1
-            return _make_fetch_result(url, "Page", self._SEED_HTML, from_cache=from_cache)
+            # Each URL gets unique content to avoid content-hash dedup
+            html = (
+                f"<html><head><title>Page {call_count[0]}</title></head>"
+                f"<body>Unique content {call_count[0]} for {url} about GST compliance.</body></html>"
+            ) if from_cache else self._SEED_HTML
+            return _make_fetch_result(url, f"Page {call_count[0]}", html, from_cache=from_cache)
 
         with patch.object(_fetch_mod.SafeFetcher, "fetch", side_effect=side_effect):
             from oda.stages.s5_evidence import build_evidence_digest
@@ -707,3 +714,132 @@ class TestReferenceTraversal:
         assert "https://pib.gov.in/persisted-ref" in urls, (
             "depth-2 ref from persisted outlinks_json should appear in evidence_links"
         )
+
+
+# ---------------------------------------------------------------------------
+# _penalties() fix — skip first 200 chars
+# ---------------------------------------------------------------------------
+
+class TestPenaltiesSkipFirst200:
+    def test_promo_in_first_200_not_penalised(self):
+        """Promotional text in first 200 chars (nav boilerplate) should not trigger penalty."""
+        # "download our" is at position 0–50 (within first 200 chars)
+        text = "download our app " + ("x " * 200)
+        penalty = _penalties(text, "Normal Title")
+        assert penalty == 0
+
+    def test_promo_after_200_still_penalised(self):
+        """Promotional text after position 200 still triggers penalty."""
+        # Pad first 200 chars with neutral text, then include promo
+        text = ("neutral content " * 15) + "download our premium product today"
+        penalty = _penalties(text, "Normal Title")
+        assert penalty >= 15
+
+
+# ---------------------------------------------------------------------------
+# Content-hash dedup
+# ---------------------------------------------------------------------------
+
+class TestContentHashDedup:
+    def test_content_hash_dedup_skips_duplicate(self, tmp_path):
+        """Same text from two different URLs → only first link added to pack."""
+        from oda.stages.s5_evidence import build_evidence_digest
+
+        identical_text = "India GST compliance 42% reduction SME automation " * 20
+
+        def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
+            if "entrackr.com/" == url.rstrip("/") + "/":
+                # Seed page with two outlinks pointing to different domains
+                return _make_fetch_result(
+                    url, "Seed",
+                    '<html><body>'
+                    '<a href="https://nasscom.in/report-gst-2025-01-01">NASSCOM GST</a>'
+                    '<a href="https://dpiit.gov.in/report-gst-2025-01-01">DPIIT GST</a>'
+                    '</body></html>',
+                )
+            # Both evidence URLs return identical text content
+            return FetchResult(
+                canonical_url=url,
+                original_url=url,
+                status_code=200,
+                content_type="text/html",
+                etag="",
+                last_modified="",
+                content_hash="abc",
+                title="Article",
+                text_content=identical_text,
+                from_cache=False,
+                raw_html="",
+            )
+
+        config = OdaConfig()
+        config.app.source_store.path = str(tmp_path / "s.sqlite")
+        config.fetching.jitter_seconds_min = 0
+        config.fetching.jitter_seconds_max = 0
+        config.fetching.respect_robots_txt = False
+        config.fetching.global_fetch_cap_per_run = 60
+        config.reference_traversal.enabled = False
+
+        ctx = RunContext(
+            run_type="digital",
+            run_date=_TODAY,
+            config=config,
+            output_dir=tmp_path / "out",
+            slug="gst-auto",
+        )
+
+        with patch.object(_fetch_mod.SafeFetcher, "fetch", side_effect=side_effect):
+            pack = build_evidence_digest(_make_candidate(), ctx)
+
+        # Only one of the two identical-content URLs should survive
+        urls = [lk.url for lk in pack.links]
+        nasscom = [u for u in urls if "nasscom.in" in u]
+        dpiit = [u for u in urls if "dpiit.gov.in" in u]
+        assert len(nasscom) + len(dpiit) <= 1, (
+            f"Content-hash dedup should skip duplicate; got nasscom={nasscom}, dpiit={dpiit}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# serialize_evidence_links
+# ---------------------------------------------------------------------------
+
+class TestSerializeEvidenceLinks:
+    def test_includes_published_date_and_why(self):
+        """Default serialization includes published_date and why_it_matters."""
+        from oda.schemas.evidence import EvidencePack
+        link = _make_evidence_link("https://example.com/", 80)
+        pack = EvidencePack(candidate_id="c1", links=[link])
+        result = serialize_evidence_links(pack)
+        assert len(result) == 1
+        assert "published_date" in result[0]
+        assert "why_it_matters" in result[0]
+
+    def test_body_text_when_requested(self):
+        """include_body=True adds body_text field when non-empty."""
+        from oda.schemas.evidence import EvidencePack
+        link = EvidenceLink(
+            url="https://example.com/",
+            title="Test",
+            tier=3,
+            source_type="news",
+            sqs=80,
+            gist="A gist",
+            why_it_matters="Reason",
+            body_text="Full body text here for LLM context",
+        )
+        pack = EvidencePack(candidate_id="c1", links=[link])
+
+        without = serialize_evidence_links(pack, include_body=False)
+        assert "body_text" not in without[0]
+
+        with_body = serialize_evidence_links(pack, include_body=True)
+        assert with_body[0]["body_text"] == "Full body text here for LLM context"
+
+    def test_body_text_omitted_when_empty(self):
+        """include_body=True but empty body_text → key not included."""
+        from oda.schemas.evidence import EvidencePack
+        link = _make_evidence_link("https://example.com/", 80)
+        pack = EvidencePack(candidate_id="c1", links=[link])
+        result = serialize_evidence_links(pack, include_body=True)
+        assert "body_text" not in result[0]

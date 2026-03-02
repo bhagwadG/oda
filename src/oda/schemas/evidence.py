@@ -14,6 +14,7 @@ class EvidenceLink(BaseModel):
     why_it_matters: str
     published_date: str = ""
     from_cache: bool = False
+    body_text: str = ""  # Up to 1500 chars of clean article body for LLM context
 
 
 class EvidencePack(BaseModel):
