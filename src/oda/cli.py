@@ -313,9 +313,8 @@ def run_command(
             )
             ledger_path = Path(config_for_run.app.ledger_path)
             append_ledger(entry, ledger_path)
-        if local:
-            checkpoint_store.clear()
-            click.echo(f"Local checkpoint state cleaned after success: {checkpoint_store.run_dir}")
+        checkpoint_store.clear()
+        click.echo(f"Checkpoint state cleaned after success: {checkpoint_store.run_dir}")
     except Exception:
         _cleanup_failed_output_dir(ctx.output_dir)
         raise

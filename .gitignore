@@ -11,6 +11,9 @@
 outputs/*
 !outputs/.gitkeep
 
+# --- Checkpoint state (generated per run; resumable cache) ---
+.oda_state/
+
 # --- Ledger data (append-only runtime data) ---
 ledger/*
 !ledger/.gitkeep

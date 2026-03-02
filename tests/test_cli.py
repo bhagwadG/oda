@@ -303,6 +303,19 @@ def test_local_run_skips_ledger_persistence(tmp_path: Path) -> None:
     assert not state_root.exists() or not any(state_root.iterdir())
 
 
+def test_non_local_run_clears_checkpoint_state_on_success(tmp_path: Path) -> None:
+    config_path = _write_test_config(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli,
+        ["run", "--type", "digital", "--config", str(config_path)],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0
+    state_root = tmp_path / ".oda_state"
+    assert not state_root.exists() or not any(state_root.iterdir())
+
+
 def test_local_run_reuses_single_output_directory(tmp_path: Path) -> None:
     config_path = _write_test_config(tmp_path)
     runner = CliRunner()
