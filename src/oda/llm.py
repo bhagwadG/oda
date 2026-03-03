@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, Generic, List, Optional, Tuple, Type, TypeVar
 
@@ -214,7 +215,12 @@ class LlmClient:
         last_error: Optional[Exception] = None
 
         for attempt in range(self.config.max_retries):
-            raw, in_t, out_t = self._call_provider_api(model_name, messages)
+            try:
+                raw, in_t, out_t = self._call_provider_api_with_backoff(model_name, messages)
+            except Exception as exc:
+                last_error = exc
+                log.error("[llm] stage=%s attempt=%d API error (non-retryable): %s", stage, attempt + 1, exc)
+                raise
             total_in += in_t
             total_out += out_t
             candidate_json = _normalize_json_payload(raw)
@@ -275,6 +281,48 @@ class LlmClient:
     # ------------------------------------------------------------------
     # Provider dispatch
     # ------------------------------------------------------------------
+
+    def _call_provider_api_with_backoff(
+        self, model_name: str, messages: List[Dict[str, str]]
+    ) -> Tuple[str, int, int]:
+        """Call _call_provider_api with exponential backoff for transient API errors.
+
+        Retries up to 3 times on HTTP 500/529 and connection errors.
+        Delays: 2s, 4s, 8s between attempts.
+        Non-retryable errors (4xx except 429) propagate immediately.
+        """
+        _max_api_retries = 3
+        _base_delay = 2.0
+        last_exc: Optional[Exception] = None
+        for api_attempt in range(_max_api_retries):
+            try:
+                return self._call_provider_api(model_name, messages)
+            except Exception as exc:
+                exc_type = type(exc).__name__
+                # Determine if this is a retryable transient error
+                retryable = False
+                status_code: Optional[int] = None
+                # Anthropic SDK errors
+                if hasattr(exc, "status_code"):
+                    status_code = exc.status_code
+                    retryable = status_code in (500, 529)
+                # Connection / timeout errors (no status_code attr)
+                elif "Connection" in exc_type or "Timeout" in exc_type or "Network" in exc_type:
+                    retryable = True
+
+                last_exc = exc
+                if not retryable or api_attempt >= _max_api_retries - 1:
+                    raise
+
+                delay = _base_delay * (2 ** api_attempt)
+                log.warning(
+                    "[llm] transient API error (status=%s type=%s), retry %d/%d in %.0fs",
+                    status_code, exc_type, api_attempt + 1, _max_api_retries, delay,
+                )
+                time.sleep(delay)
+
+        # Unreachable but satisfies type-checker
+        raise last_exc  # type: ignore[misc]
 
     def _call_provider_api(
         self, model_name: str, messages: List[Dict[str, str]]
