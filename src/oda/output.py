@@ -49,10 +49,7 @@ def write_run_outputs(result: PipelineResult) -> Path:
         config = ctx.config
         halted = result.narrative is None
         decision = result.meta.quality_gates.final_decision
-        eligible_for_pdf = (not halted) and (
-            (decision == "SHIP")
-            or (ctx.local_mode and decision == "HOLD")
-        )
+        eligible_for_pdf = not halted
         eligible_for_email = (
             (not halted)
             and (decision == "SHIP")

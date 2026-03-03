@@ -2,9 +2,21 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+# Chrome / Chromium candidate executables tried in order for headless PDF rendering.
+_CHROME_CANDIDATES = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "google-chrome",
+    "chromium",
+    "chromium-browser",
+]
 
 log = logging.getLogger(__name__)
 
@@ -415,6 +427,52 @@ class PdfBuildResult:
     bytes_written: int
 
 
+def _render_html_to_pdf_chrome(html_doc: str, pdf_path: Path) -> bool:
+    """Render html_doc to pdf_path using Chrome/Chromium headless.
+
+    Returns True on success, False if no Chrome binary is found or the
+    subprocess exits non-zero.
+    """
+    chrome = next(
+        (c for c in _CHROME_CANDIDATES if shutil.which(c) or Path(c).exists()),
+        None,
+    )
+    if chrome is None:
+        return False
+
+    with tempfile.NamedTemporaryFile(suffix=".html", delete=False, mode="w", encoding="utf-8") as fh:
+        fh.write(html_doc)
+        tmp_html = fh.name
+
+    try:
+        result = subprocess.run(
+            [
+                chrome,
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--disable-extensions",
+                "--print-to-pdf-no-header",
+                f"--print-to-pdf={pdf_path}",
+                f"file://{tmp_html}",
+            ],
+            capture_output=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            log.warning("Chrome headless exited %d: %s", result.returncode, result.stderr[:200])
+            return False
+        if not pdf_path.exists():
+            log.warning("Chrome headless returned 0 but PDF not found at %s", pdf_path)
+            return False
+        return True
+    except Exception as exc:
+        log.warning("Chrome headless failed: %s", exc)
+        return False
+    finally:
+        Path(tmp_html).unlink(missing_ok=True)
+
+
 def build_run_pdf(
     *,
     out_dir: Path,
@@ -434,10 +492,11 @@ def build_run_pdf(
     )
     pdf_path = out_dir / pdf_filename
 
+    # --- Step 1: build HTML document (jinja2 + markdown) ---
+    html_doc: str | None = None
     try:
         from jinja2 import Template
         from markdown import markdown
-        from weasyprint import HTML
 
         sections: list[dict[str, Any]] = []
         combined_md: list[str] = []
@@ -475,25 +534,38 @@ def build_run_pdf(
             sections=sections,
             glossary=_build_glossary("\n".join(combined_md)),
         )
-
-        doc = HTML(string=html_doc, base_url=str(Path.cwd())).render()
-        doc.write_pdf(str(pdf_path))
-        byte_size = pdf_path.stat().st_size
-        pages = len(doc.pages)
-        log.debug("PDF written (HTML): %s (%d pages, %d bytes)", pdf_path.name, pages, byte_size)
-        return PdfBuildResult(pdf_path=pdf_path, pages=pages, bytes_written=byte_size)
-
     except ImportError:
-        # Offline/dev fallback path when HTML renderer stack is unavailable.
-        return _build_with_fpdf(
-            out_dir=out_dir,
-            run_id=run_id,
-            run_date=run_date,
-            run_type=run_type,
-            slug=slug,
-            include_sections=include_sections,
-            pdf_path=pdf_path,
-        )
+        log.info("build_run_pdf: jinja2/markdown unavailable; HTML path skipped")
+
+    # --- Step 2: WeasyPrint renderer ---
+    if html_doc is not None:
+        try:
+            from weasyprint import HTML
+            doc = HTML(string=html_doc, base_url=str(Path.cwd())).render()
+            doc.write_pdf(str(pdf_path))
+            byte_size = pdf_path.stat().st_size
+            pages = len(doc.pages)
+            log.debug("PDF written (WeasyPrint): %s (%d pages, %d bytes)", pdf_path.name, pages, byte_size)
+            return PdfBuildResult(pdf_path=pdf_path, pages=pages, bytes_written=byte_size)
+        except (ImportError, OSError) as exc:
+            log.info("WeasyPrint unavailable (%s); trying Chrome headless", exc)
+
+        # --- Step 3: Chrome headless renderer (same HTML, no extra deps) ---
+        if _render_html_to_pdf_chrome(html_doc, pdf_path):
+            byte_size = pdf_path.stat().st_size
+            log.debug("PDF written (Chrome): %s (%d bytes)", pdf_path.name, byte_size)
+            return PdfBuildResult(pdf_path=pdf_path, pages=0, bytes_written=byte_size)
+
+    # --- Step 4: fpdf plain-text last resort ---
+    return _build_with_fpdf(
+        out_dir=out_dir,
+        run_id=run_id,
+        run_date=run_date,
+        run_type=run_type,
+        slug=slug,
+        include_sections=include_sections,
+        pdf_path=pdf_path,
+    )
 
 
 def _build_with_fpdf(

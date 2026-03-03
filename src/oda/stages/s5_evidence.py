@@ -991,6 +991,24 @@ def _domain_of(url: str) -> str:
     return urllib.parse.urlparse(url).hostname or ""
 
 
+# Path patterns that are definitely not articles (nav, taxonomy, author, utility pages).
+# Checked against the URL path before any fetch is attempted.
+_NON_ARTICLE_PATH_RE = re.compile(
+    r"(/author[s]?/|/tag[s]?/|/categor(y|ies)/|/topic[s]?/|"
+    r"/video[s]?/?$|/sponsored/?$|/brand-studio|/contact/?$|/about/?$|"
+    r"/events/?$|/feed/?$|/rss/?$|/search[/?]|/latest[/?]|"
+    r"/newsletter[s]?/?$|/membership/?|/subscribe/?$|/press/?$|/careers/?$|"
+    r"/digital-map/|/nasscom-membership|/disclosures-rti/|/hi/)",
+    re.IGNORECASE,
+)
+
+
+def _is_article_url(url: str) -> bool:
+    """Return False for URLs that are clearly non-article pages (nav, author, tag, etc.)."""
+    path = urllib.parse.urlparse(url).path
+    return not _NON_ARTICLE_PATH_RE.search(path)
+
+
 # ---------------------------------------------------------------------------
 # Stage entry point
 # ---------------------------------------------------------------------------
@@ -1199,6 +1217,8 @@ def build_evidence_digest(
         seen_canonical_urls.add(result.canonical_url)
         outlinks = _extract_and_persist_outlinks(seed_url, result, store)
         for link_url, anchor in outlinks:
+            if not _is_article_url(link_url):
+                continue
             canonical = canonicalize_url(link_url)
             if canonical in seen_canonical_urls or canonical in discovered_canonicals:
                 continue
@@ -1296,12 +1316,15 @@ def build_evidence_digest(
         else:
             cache_misses += 1
 
-        # Content-hash dedup
+        # Content-hash dedup: skip if we've already seen this content.
+        # Only add to the seen-set when text is substantive (>=200 chars); thin/nav
+        # pages that return empty shells should not block future real articles.
         content_sig = hashlib.sha256(result.text_content[:500].encode()).hexdigest()[:12]
         if content_sig in seen_content_hashes:
             log.info("[s5] content-hash dedup: skipping %s", link_url)
             continue
-        seen_content_hashes.add(content_sig)
+        if len(result.text_content) >= 200:
+            seen_content_hashes.add(content_sig)
 
         # Persist/load outlinks now so Phase 3 can use them from cache hits too.
         outlinks = _extract_and_persist_outlinks(link_url, result, store)
@@ -1366,6 +1389,9 @@ def build_evidence_digest(
             parent_canonical = parent_result.canonical_url
             queue: List[Tuple] = []
             for ref_url, anchor in parent_outlinks:
+                if not _is_article_url(ref_url):
+                    refs_skipped_total += 1
+                    continue
                 ref_canonical = canonicalize_url(ref_url)
                 # Pre-"considered" filters: self-links, already-seen, cross-queue dups.
                 if ref_canonical == parent_canonical:
@@ -1436,13 +1462,14 @@ def build_evidence_digest(
                 else:
                     cache_misses += 1
 
-                # Content-hash dedup
+                # Content-hash dedup (same thin-page guard as Phase 2).
                 content_sig = hashlib.sha256(ref_result.text_content[:500].encode()).hexdigest()[:12]
                 if content_sig in seen_content_hashes:
                     log.info("[s5] content-hash dedup: skipping %s", ref_url)
                     refs_skipped_total += 1
                     continue
-                seen_content_hashes.add(content_sig)
+                if len(ref_result.text_content) >= 200:
+                    seen_content_hashes.add(content_sig)
 
                 per_parent_followed[pi] += 1
                 refs_followed_total += 1
