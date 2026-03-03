@@ -316,8 +316,18 @@ _SEED_FALLBACKS: Dict[str, List[str]] = {
     "tracxn.com": ["https://www.producthunt.com/", "https://www.ycombinator.com/companies"],
 }
 
-# R4: tier priors used in rank_score = relevance + tier_prior
+# R4: tier priors used in rank_score = relevance + tier_prior * cap_factor
 _TIER_PRIOR: Dict[int, float] = {1: 0.20, 2: 0.12, 3: 0.10, 4: 0.06, 5: 0.04}
+
+# Change E: minimum relevance for the tier_prior multiplier to reach its full value.
+# At relevance < _MIN_OUTLINK_RELEVANCE, tier prior is zero.
+# At relevance >= 0.05, tier prior applies in full.
+_TIER_PRIOR_RAMP = 0.05  # relevance at which prior reaches 100%
+
+# Change B: outlinks with relevance below this floor are never added to the
+# discovery pool — prevents zero-relevance government nav pages from flooding
+# the ranked queue with tier-prior-inflated garbage entries.
+_MIN_OUTLINK_RELEVANCE: float = 0.04
 
 # ---------------------------------------------------------------------------
 # Change 12: Topic-aware seed selection
@@ -424,6 +434,13 @@ _STOPWORDS: FrozenSet[str] = frozenset(
     ]
 )
 
+# Change D: TLD/registry tokens that appear in domain names but carry no
+# semantic signal (would cause false Jaccard matches for unrelated candidates).
+_DOMAIN_TLD_NOISE: FrozenSet[str] = frozenset(
+    ["gov", "in", "org", "com", "net", "www", "co", "ac", "nic", "edu",
+     "int", "ind", "india", "inc", "pvt", "ltd"]
+)
+
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
@@ -490,6 +507,45 @@ def _filter_seeds_by_topic(seeds: List[str], candidate: Candidate) -> List[str]:
         len(filtered), len(seeds), sorted(focus_areas), sorted(set(skipped_domains))[:5],
     )
     return filtered
+
+
+def _entity_retry_seeds(
+    cand_tokens: FrozenSet[str],
+    candidate: Candidate,
+    fetched_domains: set,
+    max_seeds: int = 5,
+) -> List[str]:
+    """Change D: Return unfetched _DOMAIN_META root URLs most relevant to the candidate.
+
+    Used in Phase 2.5 rescue — when the pack is underfilled after Phase 2 and
+    adaptive fallback, search all curated domains for any not yet fetched whose
+    name/tags align with the candidate. This helps niche candidates (organic
+    farming, APEDA, clean-air) find relevant seed pages that weren't in the
+    original seeds list for the run_type/geography combination.
+
+    Scoring:
+    - Jaccard between candidate tokens and domain name parts (TLD noise stripped).
+    - +0.15 bonus when the domain's seed-topic tags overlap candidate focus areas.
+    - Only domains with score > 0.02 are considered.
+    """
+    focus_areas = _detect_candidate_focus_areas(candidate)
+    scored: List[Tuple[float, str]] = []
+    for domain in _DOMAIN_META:
+        if domain in fetched_domains:
+            continue
+        raw_parts = _NON_ALNUM.split(domain.lower())
+        domain_tokens = frozenset(
+            p for p in raw_parts
+            if len(p) >= 3 and p not in _DOMAIN_TLD_NOISE and p not in _STOPWORDS
+        )
+        score = jaccard(cand_tokens, domain_tokens)
+        domain_tags = set(_SEED_TOPICS.get(domain, []))
+        if focus_areas and domain_tags & focus_areas:
+            score += 0.15
+        if score > 0.02:
+            scored.append((score, domain))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return ["https://" + d + "/" for _, d in scored[:max_seeds]]
 
 
 def _link_tokens(url: str, anchor: str) -> FrozenSet[str]:
@@ -994,11 +1050,55 @@ def _domain_of(url: str) -> str:
 # Path patterns that are definitely not articles (nav, taxonomy, author, utility pages).
 # Checked against the URL path before any fetch is attempted.
 _NON_ARTICLE_PATH_RE = re.compile(
-    r"(/author[s]?/|/tag[s]?/|/categor(y|ies)/|/topic[s]?/|"
-    r"/video[s]?/?$|/sponsored/?$|/brand-studio|/contact/?$|/about/?$|"
-    r"/events/?$|/feed/?$|/rss/?$|/search[/?]|/latest[/?]|"
-    r"/newsletter[s]?/?$|/membership/?|/subscribe/?$|/press/?$|/careers/?$|"
-    r"/digital-map/|/nasscom-membership|/disclosures-rti/|/hi/)",
+    r"(/author[s]?/"
+    r"|/tag[s]?/"
+    r"|/categor(y|ies)/"
+    r"|/topic[s]?/"
+    r"|/series/"          # editorial series hubs (restofworld, etc.)
+    r"|/collection[s]?/"  # collection/bundle pages
+    r"|/region/"          # regional taxonomy (restofworld)
+    r"|/charts/"          # data/charts pages
+    r"|/inside/"          # editorial meta pages (restofworld)
+    r"|/infographic[s]?/" # infographic galleries
+    r"|/video[s]?(/|$)"
+    r"|/sponsored(/|$)"
+    r"|/brand-studio"
+    r"|/podcast[s]?(/|$)"
+    r"|/newsletter[s]?(/|$)"
+    r"|/about(-us)?(/|$)" # /about/, /about-us/, /about-techcrunch/, etc.
+    r"|/contact(-us)?(/|$)"
+    r"|/events(/|$)"
+    r"|/feed(/|$)"
+    r"|/rss(/|$)"
+    r"|/search[/?]"
+    r"|/latest[/?]"
+    r"|/membership(/|$)"
+    r"|/subscribe(/|$)"
+    r"|/press(/|$)"
+    r"|/careers(/|$)"
+    r"|/startup-battlefield"
+    r"|/department/"      # SEBI dept listing pages
+    r"|/sebiweb/"         # SEBI web-app paths
+    r"|HomeAction\.do"    # SEBI legacy servlet
+    r"|/content/sih/"     # startupindia.gov.in CMS paths
+    r"|/bhaskar(/|$)"
+    r"|/cooperative-federalism"  # niti.gov.in nav sections
+    r"|/divisions/"
+    r"|/work-niti/"
+    r"|/whats-new(/|$)"
+    r"|/disclosures-rti/"
+    r"|/digital-map/"
+    r"|/nasscom-membership"
+    r"|/hi/"              # Hindi-language mirror pages
+    r"|/privacy-policy"
+    r"|/terms(-of-service)?"
+    r"|/copyright"
+    r"|/sitemap"
+    r"|/logout"
+    r"|/grievance"
+    r"|/top-articles(/|$)"
+    r"|/node/\d+(/|$)"   # CMS node IDs (niti, sebi)
+    r")",
     re.IGNORECASE,
 )
 
@@ -1225,7 +1325,10 @@ def build_evidence_digest(
             discovered_canonicals.add(canonical)
             tier, _ = _domain_meta(link_url)
             relevance = jaccard(cand_tokens, _link_tokens(link_url, anchor))
-            rank_score = relevance + _TIER_PRIOR.get(tier, 0.06)
+            if relevance < _MIN_OUTLINK_RELEVANCE:  # Change B: floor filters nav-page spam
+                continue
+            # Change E: cap tier prior by relevance ramp — off-topic links get no boost
+            rank_score = relevance + _TIER_PRIOR.get(tier, 0.06) * min(relevance / _TIER_PRIOR_RAMP, 1.0)
             discovered.append((rank_score, link_url, anchor))
 
     # Change 2: inject RSS items into ranked pool (absorbs former Step 4.5).
@@ -1239,13 +1342,14 @@ def build_evidence_digest(
             continue
         rss_tokens = _tokenize(rss_item.title + " " + (rss_item.summary or "")[:500])
         relevance = jaccard(cand_tokens, rss_tokens)
-        if relevance < 0.03:
+        if relevance < 0.08:  # Change C: raised from 0.03; require moderate relevance for RSS
             log.debug("[s5] rss skip low_relevance=%.3f title=%s", relevance, rss_item.title[:50])
             rss_rejected += 1
             continue
         discovered_canonicals.add(canon)
         tier, _ = _domain_meta(rss_item.url)
-        rank_score = relevance + _TIER_PRIOR.get(tier, 0.06)
+        # Change E: cap tier prior by relevance — zero-relevance items get zero boost
+        rank_score = relevance + _TIER_PRIOR.get(tier, 0.06) * min(relevance / _TIER_PRIOR_RAMP, 1.0)
         discovered.append((rank_score, rss_item.url, rss_item.title))
         rss_injected += 1
 
@@ -1321,16 +1425,21 @@ def build_evidence_digest(
         # pages that return empty shells should not block future real articles.
         content_sig = hashlib.sha256(result.text_content[:500].encode()).hexdigest()[:12]
         if content_sig in seen_content_hashes:
-            log.info("[s5] content-hash dedup: skipping %s", link_url)
+            log.debug("[s5] content-hash dedup: skipping %s", link_url)
             continue
         if len(result.text_content) >= 200:
             seen_content_hashes.add(content_sig)
 
         # Persist/load outlinks now so Phase 3 can use them from cache hits too.
         outlinks = _extract_and_persist_outlinks(link_url, result, store)
-        depth1_triples.append((link_url, result, outlinks))
 
         ev = _build_evidence_link(link_url, result, candidate)
+
+        # Change A: only feed Phase 3 from pages that pass the SQS hard floor (>= 30).
+        # Previously appended before the SQS check, causing zero-quality nav pages to
+        # pollute Phase 3 traversal with hundreds of irrelevant outlinks.
+        if ev.sqs >= 30:
+            depth1_triples.append((link_url, result, outlinks))
 
         # Change 4: min SQS threshold — reject low-quality links into fallback pool
         if ev.sqs < min_link_sqs:
@@ -1377,6 +1486,89 @@ def build_evidence_digest(
         log.info("[s5] adaptive fallback: pack now %d links", len(evidence_links))
 
     # ------------------------------------------------------------------
+    # Phase 2.5: entity-aware rescue seeds (Change D)
+    # ------------------------------------------------------------------
+    # When still underfilled after adaptive fallback, score every domain in
+    # _DOMAIN_META against the candidate and fetch the most relevant ones that
+    # haven't been fetched yet. Their outlinks are processed like Phase 2.
+    if len(evidence_links) < gate.min_links:
+        fetched_domains_so_far = {_domain_of(u) for u in seen_canonical_urls}
+        retry_seeds = _entity_retry_seeds(cand_tokens, candidate, fetched_domains_so_far)
+        if retry_seeds:
+            log.info(
+                "[s5] phase 2.5 rescue seeds: %s",
+                [_domain_of(u) for u in retry_seeds],
+            )
+            for seed_url in retry_seeds:
+                if fetcher.fetch_count >= config.fetching.global_fetch_cap_per_run:
+                    break
+                if canonicalize_url(seed_url) in seen_canonical_urls:
+                    continue
+                if fetcher.is_domain_blocked(seed_url):
+                    continue
+                ttl = _ttl_for(seed_url, config)
+                seed_result = fetcher.fetch(seed_url, ttl)
+                if seed_result is None:
+                    continue
+                seen_canonical_urls.add(seed_result.canonical_url)
+                seed_outlinks = _extract_and_persist_outlinks(seed_url, seed_result, store)
+                retry_batch: List[Tuple[float, str, str]] = []
+                for link_url, anchor in seed_outlinks:
+                    if not _is_article_url(link_url):
+                        continue
+                    canonical = canonicalize_url(link_url)
+                    if canonical in seen_canonical_urls or canonical in discovered_canonicals:
+                        continue
+                    discovered_canonicals.add(canonical)
+                    tier, _ = _domain_meta(link_url)
+                    relevance = jaccard(cand_tokens, _link_tokens(link_url, anchor))
+                    if relevance < _MIN_OUTLINK_RELEVANCE:
+                        continue
+                    rank_score = relevance + _TIER_PRIOR.get(tier, 0.06) * min(relevance / _TIER_PRIOR_RAMP, 1.0)
+                    retry_batch.append((rank_score, link_url, anchor))
+                retry_batch.sort(key=lambda x: x[0], reverse=True)
+                for _rank, link_url, _anchor in retry_batch:
+                    if len(evidence_links) >= gate.max_links:
+                        break
+                    if fetcher.fetch_count >= config.fetching.global_fetch_cap_per_run:
+                        break
+                    canonical = canonicalize_url(link_url)
+                    if canonical in seen_canonical_urls:
+                        continue
+                    if fetcher.is_domain_blocked(link_url):
+                        continue
+                    link_domain = _domain_of(canonical)
+                    if domain_link_counts.get(link_domain, 0) >= max_links_per_domain:
+                        continue
+                    ttl = _ttl_for(link_url, config)
+                    retry_result = fetcher.fetch(link_url, ttl)
+                    if retry_result is None:
+                        continue
+                    seen_canonical_urls.add(retry_result.canonical_url)
+                    if retry_result.from_cache:
+                        cache_hits += 1
+                    else:
+                        cache_misses += 1
+                    content_sig = hashlib.sha256(retry_result.text_content[:500].encode()).hexdigest()[:12]
+                    if content_sig in seen_content_hashes:
+                        continue
+                    if len(retry_result.text_content) >= 200:
+                        seen_content_hashes.add(content_sig)
+                    ev = _build_evidence_link(link_url, retry_result, candidate)
+                    if ev.sqs < min_link_sqs:
+                        continue
+                    ev_domain = _domain_of(ev.url)
+                    if domain_link_counts.get(ev_domain, 0) >= max_links_per_domain:
+                        continue
+                    domain_link_counts[ev_domain] = domain_link_counts.get(ev_domain, 0) + 1
+                    if ev.sqs >= 30:
+                        retry_outlinks = _extract_and_persist_outlinks(link_url, retry_result, store)
+                        depth1_triples.append((link_url, retry_result, retry_outlinks))
+                    evidence_links.append(ev)
+                    evidence_texts[retry_result.canonical_url] = retry_result.text_content
+            log.info("[s5] phase 2.5 complete: pack now %d links", len(evidence_links))
+
+    # ------------------------------------------------------------------
     # Phase 3: depth-2 reference traversal (breadth-first, balanced; R1, R2, R6-4)
     # ------------------------------------------------------------------
     if traversal_enabled and rt_cfg.max_depth >= 2 and len(evidence_links) < gate.max_links:
@@ -1408,6 +1600,9 @@ def build_evidence_digest(
                     continue
                 queued_refs.add(ref_canonical)
                 relevance = jaccard(cand_tokens, _link_tokens(ref_url, anchor))
+                if relevance < _MIN_OUTLINK_RELEVANCE:  # Change B: floor in Phase 3 too
+                    refs_skipped_total += 1
+                    continue
                 tier_val, _ = _domain_meta(ref_url)
                 queue.append((-rvs, -relevance, tier_val, ref_url, anchor))
 
@@ -1465,7 +1660,7 @@ def build_evidence_digest(
                 # Content-hash dedup (same thin-page guard as Phase 2).
                 content_sig = hashlib.sha256(ref_result.text_content[:500].encode()).hexdigest()[:12]
                 if content_sig in seen_content_hashes:
-                    log.info("[s5] content-hash dedup: skipping %s", ref_url)
+                    log.debug("[s5] content-hash dedup: skipping %s", ref_url)
                     refs_skipped_total += 1
                     continue
                 if len(ref_result.text_content) >= 200:

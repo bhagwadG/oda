@@ -552,17 +552,17 @@ class TestReferenceTraversal:
 
     _SEED_HTML = (
         "<html><body>"
-        '<a href="https://nasscom.in/report">NASSCOM report</a> '
-        '<a href="https://entrackr.com/article">Entrackr article</a>'
+        '<a href="https://nasscom.in/report">India GST compliance automation NASSCOM SME report 2025</a> '
+        '<a href="https://entrackr.com/article">India SME GST automation startup filing Entrackr article</a>'
         "</body></html>"
     )
 
     _EVIDENCE_HTML_TEMPLATE = (
         "<html><body>"
         "GST automation software helps Indian SMEs reduce compliance burden by 42%."
-        ' <a href="https://pib.gov.in/ref{i}a">PIB press release {i}a (40% reduction data)</a>'
-        ' <a href="https://pib.gov.in/ref{i}b">PIB secondary report {i}b</a>'
-        ' <a href="https://pib.gov.in/ref{i}c">PIB tertiary data {i}c</a>'
+        ' <a href="https://pib.gov.in/ref{i}a">PIB India GST filing compliance 40% reduction data 2025</a>'
+        ' <a href="https://pib.gov.in/ref{i}b">PIB India SME GST secondary report</a>'
+        ' <a href="https://pib.gov.in/ref{i}c">PIB India GST tertiary data</a>'
         ' <a href="https://quora.com/share?opinion={i}">Share this opinion</a>'
         "</body></html>"
     )
@@ -670,12 +670,12 @@ class TestReferenceTraversal:
                 "etag": "",
                 "last_modified": "",
                 "outlinks_json": _json.dumps([
-                    ["https://pib.gov.in/persisted-ref", "PIB official data 40% reduction"],
+                    ["https://pib.gov.in/persisted-ref", "India GST SME filing compliance 40% cost reduction official data"],
                 ]),
             }
         )
 
-        seed_html = '<html><body><a href="https://nasscom.in/report">NASSCOM report</a></body></html>'
+        seed_html = '<html><body><a href="https://nasscom.in/report">India GST compliance automation NASSCOM SME report</a></body></html>'
 
         def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
             if url == "https://entrackr.com/":
@@ -844,3 +844,169 @@ class TestSerializeEvidenceLinks:
         pack = EvidencePack(candidate_id="c1", links=[link])
         result = serialize_evidence_links(pack, include_body=True)
         assert "body_text" not in result[0]
+
+
+# ---------------------------------------------------------------------------
+# _entity_retry_seeds (Change D)
+# ---------------------------------------------------------------------------
+
+class TestEntityRetrySeeds:
+    """Unit tests for the Phase 2.5 rescue seed helper."""
+
+    def _make_organic_candidate(self) -> Candidate:
+        return Candidate(
+            id="cand-organic",
+            title="Organic Certification Traceability Platform India",
+            slug="organic-cert-india",
+            opportunity_type="physical",
+            geography="india",
+            why_now="APEDA digitisation mandate 2025",
+            buyer="Organic farmers and exporters",
+            pain_point="Opaque paper-based certification blocks export access",
+            wedge="Blockchain traceability for organic certification",
+        )
+
+    def test_returns_list_of_https_urls(self):
+        from oda.stages.s5_evidence import _entity_retry_seeds, _candidate_tokens
+        cand = self._make_organic_candidate()
+        cand_toks = _candidate_tokens(cand)
+        seeds = _entity_retry_seeds(cand_toks, cand, set())
+        assert isinstance(seeds, list)
+        assert all(s.startswith("https://") for s in seeds)
+
+    def test_skips_already_fetched_domains(self):
+        from oda.stages.s5_evidence import _entity_retry_seeds, _candidate_tokens
+        cand = self._make_organic_candidate()
+        cand_toks = _candidate_tokens(cand)
+        # Pre-populate fetched_domains with all possible _DOMAIN_META keys
+        from oda.stages.s5_evidence import _DOMAIN_META
+        all_domains = set(_DOMAIN_META.keys())
+        seeds = _entity_retry_seeds(cand_toks, cand, all_domains)
+        assert seeds == [], "All domains fetched → no rescue seeds returned"
+
+    def test_agriculture_candidate_finds_apeda_or_icar(self):
+        """An organic/agriculture candidate should discover agriculture-focused domains."""
+        from oda.stages.s5_evidence import _entity_retry_seeds, _candidate_tokens
+        cand = self._make_organic_candidate()
+        cand_toks = _candidate_tokens(cand)
+        seeds = _entity_retry_seeds(cand_toks, cand, set(), max_seeds=10)
+        seed_domains = {s.split("/")[2] for s in seeds}  # extract hostname
+        agriculture_domains = {"icar.org.in", "agmarknet.gov.in", "nabard.org",
+                                "apeda.gov.in", "agfundernews.com", "icrisat.org"}
+        assert seed_domains & agriculture_domains, (
+            f"Agriculture candidate should find at least one agri domain; got {seed_domains}"
+        )
+
+    def test_max_seeds_limits_output(self):
+        from oda.stages.s5_evidence import _entity_retry_seeds, _candidate_tokens
+        cand = self._make_organic_candidate()
+        cand_toks = _candidate_tokens(cand)
+        seeds = _entity_retry_seeds(cand_toks, cand, set(), max_seeds=3)
+        assert len(seeds) <= 3
+
+    def test_unrelated_candidate_returns_empty_or_few(self):
+        """A completely unrelated candidate (rugby) should get no rescue seeds."""
+        from oda.stages.s5_evidence import _entity_retry_seeds, _candidate_tokens
+        cand = Candidate(
+            id="cand-rugby",
+            title="Rugby World Cup Live Streaming Platform",
+            slug="rugby-streaming",
+            opportunity_type="digital",
+            geography="global",
+            why_now="2025 Rugby World Cup",
+            buyer="Rugby fans",
+            pain_point="No affordable streaming",
+            wedge="Low-latency peer-to-peer streaming",
+        )
+        cand_toks = _candidate_tokens(cand)
+        seeds = _entity_retry_seeds(cand_toks, cand, set(), max_seeds=5)
+        # A rugby candidate's tokens (rugby, world, cup, streaming, fans, etc.) have near-zero
+        # Jaccard with any _DOMAIN_META domain names (nasscom, apeda, icar, etc.)
+        assert len(seeds) <= 2, (
+            f"Unrelated candidate should get few rescue seeds, got {len(seeds)}: {seeds}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2.5 rescue — integration test (Change D)
+# ---------------------------------------------------------------------------
+
+class TestPhase25Rescue:
+    """Integration test: Phase 2.5 fires when pack is underfilled and finds rescue seeds."""
+
+    def test_phase25_adds_links_from_rescue_seed(self, tmp_path):
+        """Phase 2.5 should fetch rescue seeds and add links when pack is underfilled.
+
+        Setup:
+        - seed pages return no relevant outlinks (pack stays empty after Phase 2)
+        - _entity_retry_seeds is mocked to return a specific rescue URL
+        - That rescue URL returns a page with a relevant evidence link
+        """
+        from unittest.mock import patch as _patch
+        from oda.stages.s5_evidence import build_evidence_digest
+
+        rescue_seed_url = "https://apeda.gov.in/"
+        rescue_article_url = "https://apeda.gov.in/organic-certification-india-2025-01-01"
+
+        rescue_article_html = (
+            "<html><head><title>APEDA Organic Cert India</title></head><body>"
+            "APEDA organic certification traceability platform India farmers 42% export growth. "
+            "Blockchain certification organic farmers India APEDA mandate compliance 2025."
+            "</body></html>"
+        )
+
+        def side_effect(url: str, ttl: int) -> Optional[FetchResult]:
+            # All normal seeds return minimal HTML with no relevant outlinks
+            if url == rescue_seed_url:
+                return _make_fetch_result(
+                    rescue_seed_url, "APEDA seed",
+                    f'<html><body><a href="{rescue_article_url}">'
+                    "APEDA India organic certification farmers export traceability</a></body></html>",
+                )
+            if url == rescue_article_url:
+                return _make_fetch_result(rescue_article_url, "APEDA Organic Cert India",
+                                          rescue_article_html)
+            # Seed page — returns empty outlinks (no relevant articles)
+            return _make_fetch_result(url, "Seed", "<html><body>no links here</body></html>")
+
+        config = OdaConfig()
+        config.app.source_store.path = str(tmp_path / "s.sqlite")
+        config.fetching.jitter_seconds_min = 0
+        config.fetching.jitter_seconds_max = 0
+        config.fetching.respect_robots_txt = False
+        config.fetching.global_fetch_cap_per_run = 80
+        config.reference_traversal.enabled = False
+
+        candidate = Candidate(
+            id="cand-organic",
+            title="Organic Certification Traceability Platform India",
+            slug="organic-cert-india",
+            opportunity_type="physical",
+            geography="india",
+            why_now="APEDA digitisation mandate 2025",
+            buyer="Organic farmers and exporters",
+            pain_point="Opaque paper-based certification blocks export access",
+            wedge="Blockchain traceability for organic certification",
+        )
+
+        ctx = RunContext(
+            run_type="physical",
+            run_date=_TODAY,
+            config=config,
+            output_dir=tmp_path / "out",
+            slug="organic-cert-india",
+        )
+
+        # Patch _entity_retry_seeds to force return of our rescue seed
+        with _patch.object(_fetch_mod.SafeFetcher, "fetch", side_effect=side_effect), \
+             _patch(
+                "oda.stages.s5_evidence._entity_retry_seeds",
+                return_value=[rescue_seed_url],
+             ):
+            pack = build_evidence_digest(candidate, ctx)
+
+        rescue_urls = [lk.url for lk in pack.links if "apeda.gov.in" in lk.url]
+        assert len(rescue_urls) >= 1, (
+            f"Phase 2.5 rescue should have added at least one apeda.gov.in link; "
+            f"got pack links: {[lk.url for lk in pack.links]}"
+        )

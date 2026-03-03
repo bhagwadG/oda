@@ -234,6 +234,8 @@ class SafeFetcher:
         self._robots: Dict[str, urllib.robotparser.RobotFileParser] = {}
         # per-domain fetch count for stats
         self.fetch_count_by_domain: Dict[str, int] = {}
+        # domains for which we have already logged the budget-exhausted summary
+        self._budget_logged: set[str] = set()
 
     # ------------------------------------------------------------------
     # Public
@@ -282,10 +284,13 @@ class SafeFetcher:
         # would defeat the diversity goal if allowed to bypass the cap.
         domain_count = self.fetch_count_by_domain.get(domain, 0)
         if domain_count >= self.config.max_fetches_per_domain:
-            log.warning(
-                "[fetch] domain budget exhausted: domain=%s count=%d/%d; skipping %s",
-                domain, domain_count, self.config.max_fetches_per_domain, url,
-            )
+            if domain not in self._budget_logged:
+                log.info(
+                    "[fetch] domain budget reached: domain=%s limit=%d (further URLs → debug)",
+                    domain, self.config.max_fetches_per_domain,
+                )
+                self._budget_logged.add(domain)
+            log.debug("[fetch] domain budget skip: domain=%s url=%s", domain, url)
             return None
 
         # --- domain cooldown ---
