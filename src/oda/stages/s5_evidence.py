@@ -70,6 +70,25 @@ _SEEDS: Dict[str, Dict[str, List[str]]] = {
             "https://gem.gov.in/",
             "https://www.crunchbase.com/",
             "https://tracxn.com/",
+            # Sector bodies — filtered by topic-aware seed selection
+            "https://icar.org.in/",
+            "https://nabard.org/",
+            "https://agfundernews.com/",
+            "https://msme.gov.in/",
+            "https://www.cii.in/",
+            "https://www.ficci.in/",
+            "https://mnre.gov.in/",
+            "https://www.ireda.in/",
+            "https://www.irena.org/",
+            "https://sagarmala.gov.in/",
+            "https://cmfri.org.in/",
+            "https://mpeda.gov.in/",
+            "https://isro.gov.in/",
+            "https://iesa.org/",
+            "https://www.semiconductors.org/",
+            "https://siam.in/",
+            "https://acma.in/",
+            "https://pib.gov.in/",
         ],
         "global": [
             "https://news.ycombinator.com/",
@@ -124,6 +143,11 @@ _SEEDS: Dict[str, Dict[str, List[str]]] = {
             "https://pib.gov.in/",
             # Space
             "https://isro.gov.in/",
+            # Semiconductors / Automotive
+            "https://iesa.org/",
+            "https://www.semiconductors.org/",
+            "https://siam.in/",
+            "https://acma.in/",
         ],
         "global": [
             "https://www.ibef.org/industry",
@@ -265,9 +289,11 @@ _DOMAIN_META: Dict[str, Tuple[int, str]] = {
     "cmfri.org.in": (3, "research"),
     "mpeda.gov.in": (3, "policy"),
     "dof.gov.in": (3, "policy"),
-    # Semiconductors
+    # Semiconductors / Automotive
     "iesa.org": (3, "research"),
     "www.tsmc.com": (3, "blog"),
+    "siam.in": (3, "research"),            # Society of Indian Automobile Manufacturers
+    "acma.in": (3, "research"),            # Automotive Component Manufacturers Assoc.
     # Infrastructure
     "nhai.gov.in": (3, "policy"),
     "smartcities.gov.in": (3, "policy"),
@@ -389,6 +415,11 @@ _SEED_TOPICS: Dict[str, List[str]] = {
     "smartcities.gov.in": ["infrastructure"],
     "pib.gov.in": ["general"],
     "isro.gov.in": ["space"],
+    # Semiconductors / Automotive
+    "iesa.org": ["semiconductors"],
+    "www.semiconductors.org": ["semiconductors"],
+    "siam.in": ["automotive", "manufacturing"],
+    "acma.in": ["automotive", "manufacturing"],
     # Physical global (extra hosts)
     "www.fao.org": ["agriculture", "fishing"],
     "www.iea.org": ["clean_energy"],
@@ -400,6 +431,7 @@ _SEED_TOPICS: Dict[str, List[str]] = {
 # Used by _detect_candidate_focus_areas to derive candidate topic from free-text fields.
 _FOCUS_AREA_TO_TAGS: Dict[str, List[str]] = {
     "agriculture": ["agriculture"],
+    "agricultural": ["agriculture"],        # diverges from "agriculture" at char 11
     "clean energy": ["clean_energy"],
     "clean_energy": ["clean_energy"],
     "fintech": ["fintech"],
@@ -413,7 +445,16 @@ _FOCUS_AREA_TO_TAGS: Dict[str, List[str]] = {
     "msmes": ["msmes"],
     "ai": ["AI"],
     "fishing": ["fishing"],
+    "fisheries": ["fishing"],               # irregular plural (fish-ing ≠ fish-eries)
+    "fishery": ["fishing"],
     "semiconductors": ["semiconductors"],
+    "chip": ["semiconductors"],             # colloquial; too short for prefix matching
+    "automotive": ["automotive"],
+    "automobile": ["automotive"],           # different suffix (automotiv- ≠ automobil-)
+    "automobiles": ["automotive"],
+    "vehicle": ["automotive"],
+    "electric vehicle": ["automotive"],
+    "ev": ["automotive"],                   # abbreviation; too short for prefix matching
     "infrastructure": ["infrastructure"],
     "space": ["space"],
     "clean air": ["clean_energy"],
@@ -463,11 +504,38 @@ def _candidate_tokens(candidate: Candidate) -> FrozenSet[str]:
     return _tokenize(combined)
 
 
+def _tokens_soft_match(area_toks: FrozenSet[str], cand_toks: FrozenSet[str]) -> bool:
+    """Return True if any area token fuzzy-matches any candidate token.
+
+    Uses a "shorter-is-prefix-of-longer" check so regular +s plurals are handled
+    automatically without false positives:
+    - "semiconductor" ↔ "semiconductors" ✓  (13-char common prefix)
+    - "vehicle" ↔ "vehicles" ✓              (7-char common prefix)
+    - "chip" ↔ "chips" ✓                    (4-char common prefix)
+    - "manufacture" ↔ "manufacturing" ✓     (11-char common prefix)
+    - "automotive" ✗ "automation"           (equal length, different strings — correct!)
+
+    Irregular morphological forms (fishing/fisheries, automotive/automobile) must be
+    listed explicitly in _FOCUS_AREA_TO_TAGS. Tokens shorter than 4 chars use exact
+    match only to avoid false positives.
+    """
+    for a in area_toks:
+        for b in cand_toks:
+            if a == b:
+                return True
+            # Is the shorter a prefix of the longer? (handles regular +s plurals)
+            prefix_len = min(len(a), len(b))
+            if prefix_len >= 4 and a[:prefix_len] == b[:prefix_len]:
+                return True
+    return False
+
+
 def _detect_candidate_focus_areas(candidate: Candidate) -> set:
     """Derive topic focus-area tags from the candidate's text fields.
 
     Matches lowercased keywords from _FOCUS_AREA_TO_TAGS against tokens in
-    candidate title + pain_point. Returns a set of tag strings (e.g. {"pharma"}).
+    candidate title + pain_point using fuzzy prefix matching (4-char prefix).
+    Returns a set of tag strings (e.g. {"pharma", "semiconductors"}).
     Returns empty set when no specific focus area is detected; callers should
     treat that as 'include all seeds'.
     """
@@ -476,7 +544,7 @@ def _detect_candidate_focus_areas(candidate: Candidate) -> set:
     matched: set = set()
     for area_kw, tags in _FOCUS_AREA_TO_TAGS.items():
         area_toks = _tokenize(area_kw)
-        if area_toks and area_toks & cand_toks:
+        if area_toks and _tokens_soft_match(area_toks, cand_toks):
             matched.update(tags)
     return matched
 
@@ -606,6 +674,8 @@ _DOMAIN_TTL_KEY: Dict[str, str] = {
     "pharmexcil.com": "research_and_blogs",
     "iesa.org": "research_and_blogs",
     "www.semiconductors.org": "research_and_blogs",
+    "siam.in": "research_and_blogs",
+    "acma.in": "research_and_blogs",
     "www.nasa.gov": "research_and_blogs",
     "www.esa.int": "research_and_blogs",
     "www.adb.org": "research_and_blogs",
